@@ -1,8 +1,10 @@
 // yuusef.com/mosh — the mosh booth.
-// A real datamosh, done live. tape.bin holds 8 short shots as compressed video (VP8): each shot is one full picture
+// A real datamosh, done live. tape.bin holds 16 short shots, yuusef's own and public-domain horror
+// films (Nosferatu, Caligari, Carnival of Souls, Night of the Living Dead), as compressed video (VP8): each shot is one full picture
 // followed by frames that only say what moved. Holding feeds the decoder the movement of a different shot and never
 // its full picture, so the image on screen gets dragged around by someone else's motion. Letting go leaves the melt
-// running for a moment, then heals back to the clean tape in patches. With the camera on, the same idea runs on the graphics chip (see "the camera"). Browsers without a video decoder get tape-lite.mp4 instead: clean on the left half, melted on the right.
+// running for a moment, then heals back to the clean tape in patches. The camera works
+// differently, see "the camera". Browsers without a video decoder get tape-lite.mp4 instead: clean on the left half, melted on the right.
 (function mosh() {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -221,8 +223,8 @@
     this.press = this.settle = () => {};
     this.step = () => {
       if (vid.paused && !calmIdle()) vid.play().catch(() => {});
-      const p = pos() % tape.loop, now = performance.now();
-      let d = Math.abs(vid.currentTime - p); d = Math.min(d, tape.loop - d);
+      const p = pos() % tape.span, now = performance.now();
+      let d = Math.abs(vid.currentTime - p); d = Math.min(d, tape.span - d);
       if (d > 0.12 && !vid.seeking && now - nudged > 1500) { vid.currentTime = p; nudged = now; }
     };
     this.pull = () => { if (vid.readyState >= 2) upload(texClean, vid); };
@@ -649,7 +651,7 @@
   function tick(now) {
     requestAnimationFrame(tick);
     if (!player || document.hidden || reviewing) return;
-    const p = calmIdle() ? 2 : pos(), want = Math.floor((p / tape.loop) * tape.frames);
+    const p = calmIdle() ? 2 : pos(), want = Math.floor((p / tape.span) * tape.frames);
     healing(now);
     const shot = lookup[want % tape.frames][0];
     if (shot !== shotNow) { shotNow = shot; if (held) nextFx(now); }      // a new effect lands with each cut
@@ -673,6 +675,7 @@
     try {
       song = get("song.m4a", "arrayBuffer"); song.catch(() => {});
       tape = await get("tape.json", "json");
+      tape.span = tape.loop * (tape.passes || 1);      // the footage takes two passes of the song before it repeats
       tape.shots.forEach((s, k) => s.sizes.forEach((_, j) => { lookup[(s.at + j) % tape.frames] = [k, j]; }));
       const forced = new URLSearchParams(location.search).has("lite");     // yuusef.com/mosh/?lite tests the ready-made version
       if (!forced && window.VideoDecoder && window.EncodedVideoChunk) {
