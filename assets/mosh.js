@@ -59,7 +59,7 @@
       } else if (fx > 2.5 && fx < 3.5) {   // edges: the outlines light up, the rest sinks
         vec2 e = vec2(1.6 / 480., 1.6 / 848.);
         float g = length(vec2(s(p + vec2(e.x, 0.)) - s(p - vec2(e.x, 0.)), s(p + vec2(0., e.y)) - s(p - vec2(0., e.y))));
-        col = mix(col, col * .45 + vec3(.93, .74, .68) * smoothstep(.05, .38, g), a * .9);
+        col = mix(col, col * vec3(.58, .27, .30) + vec3(.93, .74, .68) * smoothstep(.05, .38, g), a * .9);
       } else if (fx > 3.5) {               // dither: one-bit print
         vec2 c = floor(v * vec2(240., 424.));
         float bit = step(bayer(c) * .8 + .1, s((c + .5) / vec2(240., 424.)));
