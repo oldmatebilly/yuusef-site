@@ -333,14 +333,16 @@
     // ── the codec ──
     const small = document.createElement("canvas"); small.width = W; small.height = H;
     const sctx = small.getContext("2d", { alpha: false });
+    const failed = new Set();
     let codec = null;
     async function startCodec() {
       if (codec || noCodec || !window.VideoEncoder || !window.VideoDecoder) return;
-      for (const name of ["avc1.42E01F", "vp8"]) {
+      for (const name of ["vp8", "avc1.42E01F"]) {
+        if (failed.has(name)) continue;
         const cfg = { codec: name, width: W, height: H, bitrate: 2.5e6, framerate: 30, latencyMode: "realtime" };
         try { if (!(await VideoEncoder.isConfigSupported(cfg)).supported) continue; } catch (e) { continue; }
         const me = { ok: false, shown: false, last: null, fresh: true, late: 0, stamp: 0 };
-        const bad = (e) => { console.warn("camera codec stopped:", name, e && e.message); if (codec === me) { noCodec = true; stopCodec(); } };
+        const bad = (e) => { console.warn("camera codec stopped:", name, e && e.message); if (codec === me) { failed.add(name); stopCodec(); wantKey = true; startCodec(); } };
         try {
           me.dec = new VideoDecoder({ error: bad, output: (f) => { try { if (codec === me) { upload(raw, f); me.shown = true; } } finally { f.close(); } } });
           me.enc = new VideoEncoder({ error: bad, output: (chunk, info) => {
@@ -352,8 +354,6 @@
               if (me.fresh && !key) return;
               if (key && melting && !me.fresh) return;       // never let a full picture in while it's melted
               me.fresh = false;
-              if (mode === "freeze") return;
-              if (mode === "glide" && me.last) { me.dec.decode(me.last); return; }
               if (!key) me.last = chunk;
               for (let i = key ? 1 : times; i > 0; i--) me.dec.decode(chunk);
             } catch (e) { bad(e); }
@@ -412,7 +412,9 @@
       mode = !onCut ? "" : cuts % 2 ? "glide" : "freeze";
       times = held ? (sincePress++ < 30 || since < 40 ? STRETCH : 2) : 1;
       if (codec) {
-        compress(crop);
+        // frozen or gliding: nothing new is compressed, so the next frame holds everything that moved meanwhile
+        if (mode === "glide" && codec.last && codec.ok) { try { codec.dec.decode(codec.last); } catch (e) { stopCodec(); } }
+        else if (mode !== "freeze") compress(crop);
         if (codec && codec.shown) copy(raw, out, [0, 0, 1, 1], 1, melting ? tcur.tex : null);
         if (codec) return;
         copy(out.tex, fb, [0, 0, 1, 1], 0); frozen = false;      // carry on from the same picture in the backup
