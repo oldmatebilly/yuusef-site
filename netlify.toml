@@ -2,6 +2,11 @@
 [build]
   publish = "."
 
+# Mosh booth (/mosh), previews only: the video and song files are fetched while a preview builds.
+# Before /mosh goes live, commit those files to mosh/media/ and delete this block. The live build never runs it.
+[context.deploy-preview]
+  command = "curl -fsSL https://d2ol7oe51mr4n9.cloudfront.net/user_3GXewgWPmGtoqORgc2G8PdOlAVO/160806d7-a7f1-4378-8752-d338495d3050.zip -o /tmp/mosh.zip && mkdir -p mosh/media && unzip -oq /tmp/mosh.zip -d mosh/media && cd mosh/media && echo 'ea744ab6aead80397a928e8ce815f1de  tape.bin' | md5sum -c -"
+
 # Old Squarespace pages send visitors to the new site instead of a dead end
 [[redirects]]
   from = "/the-vault"
