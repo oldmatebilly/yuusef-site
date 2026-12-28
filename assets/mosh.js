@@ -393,18 +393,18 @@
   const recBtn = $("m-rec"), recT = $("m-rec-t"), countEl = $("m-count"), takeEl = $("m-take"), clip = $("m-clip"),
         saveBtn = $("m-save"), againBtn = $("m-again");
   const film = document.createElement("canvas"); film.width = 720; film.height = 1280;
-  const fx = film.getContext("2d");
+  const pen = film.getContext("2d");
   const TYPES = ["video/mp4;codecs=avc1.42E01F,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
   const TYPE = window.MediaRecorder && film.captureStream && MediaRecorder.isTypeSupported ? TYPES.find((x) => MediaRecorder.isTypeSupported(x)) : null;
   if (!TYPE) recBtn.hidden = true;
   let counting = 0, file = null, clipUrl = "";
 
   function drawFilm() {      // the picture plus the credit, clear of the TikTok and Instagram buttons
-    fx.drawImage(view, 0, 0, 720, 1280);
-    fx.textAlign = "left"; fx.textBaseline = "alphabetic"; fx.shadowColor = "#000"; fx.shadowBlur = 10;
-    fx.fillStyle = "#ece5d6"; fx.font = "46px VT323, monospace"; fx.fillText("yuusef.com", 48, 940);
-    fx.font = "30px VT323, monospace"; fx.fillStyle = "rgba(236,229,214,.8)"; fx.fillText("don't wanna feel anymore", 48, 976);
-    fx.shadowBlur = 0;
+    pen.drawImage(view, 0, 0, 720, 1280);
+    pen.textAlign = "left"; pen.textBaseline = "alphabetic"; pen.shadowColor = "#000"; pen.shadowBlur = 10;
+    pen.fillStyle = "#ece5d6"; pen.font = "46px VT323, monospace"; pen.fillText("yuusef.com", 48, 940);
+    pen.font = "30px VT323, monospace"; pen.fillStyle = "rgba(236,229,214,.8)"; pen.fillText("don't wanna feel anymore", 48, 976);
+    pen.shadowBlur = 0;
   }
   function playFromTop() {
     if (!ac || !songIn) { startedAt = performance.now(); return; }
