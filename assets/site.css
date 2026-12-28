@@ -993,4 +993,4 @@ html.snk-open { overflow: hidden; }
 @media (max-width: 400px) { .osd nav { gap: 9px; font-size: 18px; letter-spacing: 0.03em; } }
 @media (max-width: 345px) { .osd nav { gap: 7px; font-size: 16px; letter-spacing: 0; } }
 @media (prefers-reduced-motion: reduce) { .mosh-strip::before { transition: none; } }
-@media (max-width: 760px) { .mosh-strip::before { background-size: auto 135%; background-position: 50% 45%; } }
+@media (max-width: 760px) { .mosh-strip::before { background-size: auto 168%; background-position: 50% 42%; } }
