@@ -535,7 +535,8 @@
         review();
       };
       playFromTop(); rec = { m, from: performance.now() };
-      drawFilm(); m.start(1000); holdBtn.focus({ preventScroll: true });   // so the space bar melts instead of stopping
+      (cam || player).draw(performance.now()); drawFilm(); m.start(1000);      // paint first, or the clip opens on black
+      holdBtn.focus({ preventScroll: true });   // so the space bar melts instead of stopping
     } catch (e) { rec = null; if (s) s.getVideoTracks().forEach((k) => k.stop()); say("THIS BROWSER CAN'T RECORD. " + OUTSIDE); }
     recUi();
   }
