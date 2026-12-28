@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>yuusef · mosh booth</title>
+<meta name="description" content="Hold the tape to melt it. Let go and it heals.">
+<link rel="canonical" href="https://yuusef.com/mosh/">
+<meta name="theme-color" content="#080607">
+<meta name="color-scheme" content="dark">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="yuusef">
+<meta property="og:title" content="yuusef · mosh booth">
+<meta property="og:description" content="Hold the tape to melt it. Let go and it heals.">
+<meta property="og:url" content="https://yuusef.com/mosh/">
+<meta property="og:image" content="https://yuusef.com/img/mosh-strip.jpg">
+<meta name="twitter:card" content="summary_large_image">
+
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+
+<link rel="preload" href="/assets/fonts/unifrakturmaguntia-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/vt323-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css?v=20261228h">
+<link rel="stylesheet" href="/assets/mosh.css?v=20261228n">
+</head>
+<body class="mosh">
+<header class="osd mosh-head">
+  <div class="wrap">
+    <a class="back" href="/">&#9664; YUUSEF.COM</a>
+    <a class="osd-mark" href="/" aria-label="yuusef home"><img src="/img/floppy.gif?v=20261228h" alt="yuusef" width="48" height="48"></a>
+    <button type="button" class="back" id="m-sound" hidden>SOUND ON</button>
+  </div>
+</header>
+
+<main class="booth">
+  <h1 class="sr">mosh booth</h1>
+  <div class="stage" id="m-stage">
+    <canvas id="m-view" width="720" height="1272" role="img" aria-label="Red-tinted footage of yuusef and old horror films that melts while you hold it"></canvas>
+    <div class="m-osd" aria-hidden="true"><span id="m-state">PLAY &#9654;</span><span id="m-tc">0:00</span></div>
+    <div class="m-count" id="m-count" aria-live="assertive" hidden></div>
+    <div class="m-msg" id="m-msg" role="status" hidden></div>
+    <div class="m-tools" id="m-tools" hidden>
+      <button type="button" class="btn" id="m-cam" aria-pressed="false">CAMERA</button>
+      <button type="button" class="btn" id="m-flip" hidden>FLIP</button>
+      <button type="button" class="btn" id="m-rec"><i></i><span id="m-rec-t">REC</span></button>
+    </div>
+    <div class="m-take" id="m-take" role="dialog" aria-label="Your recording" hidden>
+      <video id="m-clip" playsinline loop controls></video>
+      <p class="m-take-msg" id="m-take-msg" role="status" hidden></p>
+      <div class="m-take-row">
+        <button type="button" class="btn btn-primary" id="m-save">SAVE VIDEO</button>
+        <button type="button" class="btn" id="m-share" hidden>SHARE</button>
+        <button type="button" class="btn" id="m-again">RETAKE</button>
+      </div>
+    </div>
+    <div class="m-card" id="m-card">
+      <span class="m-title" aria-hidden="true">mosh booth</span>
+      <button type="button" class="btn btn-primary" id="m-start" disabled>LOADING TAPE&hellip;</button>
+      <span class="m-tip">TURN YOUR SOUND UP</span>
+    </div>
+  </div>
+
+  <button type="button" class="btn btn-primary m-hold" id="m-hold" disabled>HOLD TO MELT</button>
+
+  <p class="m-note" id="m-note">your camera and recordings stay on your device. nothing is uploaded.</p>
+  <p class="m-song">don&rsquo;t wanna feel anymore <span>[prod. noise]</span></p>
+  <div class="m-links">
+    <a class="btn" href="https://open.spotify.com/track/6qBagEQnRZ9NmQxteUMms2" target="_blank" rel="noopener">SPOTIFY</a>
+    <a class="btn" href="https://music.apple.com/us/album/1853591298" target="_blank" rel="noopener">APPLE MUSIC</a>
+    <a class="btn" href="https://soundcloud.com/yuu_sef/dont-wanna-feel-anymore" target="_blank" rel="noopener">SOUNDCLOUD</a>
+  </div>
+</main>
+<script src="/assets/mosh.js?v=20261228n"></script>
+</body>
+</html>

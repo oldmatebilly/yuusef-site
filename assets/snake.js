@@ -1,5 +1,5 @@
 // ── Hidden extra: Snake on the CD player's display ──
-// Tap the spinning CD 5 times to open it. The snake eats CDs: the 1st CD starts a released song
+// Tap the spinning CD 3 times to open it. The snake eats CDs: the 1st CD starts a released song
 // at its loudest section, and every 5th CD after that (6th, 11th, 16th …) switches to a new one.
 // Scores go to the leaderboard in Supabase through submit_score(), which re-checks names,
 // rate limits and impossible scores on the database side.
@@ -51,12 +51,12 @@
     DAILY_LIMIT: "THAT'S ENOUGH SCORES FOR TODAY.",
   };
 
-  // ── 5 taps on the CD opens it ──
+  // ── 3 taps on the CD opens it ──
   let taps = 0, tapTimer = 0;
   disc.addEventListener("click", () => {
     taps++; clearTimeout(tapTimer);
     tapTimer = setTimeout(() => { taps = 0; }, 1600);
-    if (taps >= 5) { taps = 0; open(); }
+    if (taps >= 3) { taps = 0; open(); }
   });
 
   // ── build the screen once, on first open ──
