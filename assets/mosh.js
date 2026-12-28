@@ -239,21 +239,22 @@
   }
 
   // ── the camera ──
-  // Works like a video codec does, on the graphics chip: split the picture into 16 px blocks, find how far each block
-  // moved since the last frame, and store only that movement plus what's left over. Holding never refreshes the picture and
-  // applies each of your movements several times over, so you smear yourself. On each cut of the song it either lets the
-  // last movement run on by itself, or freezes for a third of a second and then tears through to where you are now.
-  // yuusef's footage only leaves a faint trace.
+  // The camera goes through a real video codec, live: every frame is compressed, then decompressed again, and holding
+  // meddles with what the decompressor gets. Each movement is applied several times over, so you smear yourself. On each
+  // cut of the song the last movement either runs on by itself, or the picture freezes for a third of a second and then
+  // gets torn by whatever you do next. A fresh full picture only comes once the melt has healed.
+  // Browsers that can't compress video do the same sums on the graphics chip: 16 px blocks, their movement, the rest.
   const camera = (() => {
     const W = 480, H = 848, BW = 30, BH = 53;
-    let ready = false, P = {}, cur, prev, tcur, tprev, keep, mv, fb, fb2;
-    let stream = null, vid = null, facing = "user", seen = -1, since = 99, shotCam = -1, cuts = 0, frozen = false, fresh = 0, asking = 0;
+    let ready = false, P = {}, cur, prev, tcur, tprev, keep, mv, fb, fb2, out, raw;
+    let stream = null, vid = null, facing = "user", seen = -1, since = 99, sincePress = 99, shotCam = -1, cuts = 0, frozen = false, fresh = 0, asking = 0;
     const VS2 = "attribute vec2 a; varying vec2 v; void main(){ v = a * .5 + .5; gl_Position = vec4(a, 0., 1.); }";
     const HEAD = "precision highp float; varying vec2 v; uniform sampler2D t, c, p, m; uniform vec4 crop; uniform float grade, res, seed; const vec2 S = vec2(480., 848.);";
     const COPY = HEAD + `void main(){
       vec3 q = texture2D(t, crop.xy + v * crop.zw).rgb;
       float l = mix(q.r, dot(q, vec3(.299, .587, .114)), grade);
       l = mix(l, clamp((pow(l, .92) - .5) * 1.22 + .47, 0., 1.), grade);
+      l = 1. - (1. - l) * (1. - texture2D(c, v).r * res);
       gl_FragColor = vec4(vec3(l), 1.); }`;
     const MOVE = HEAD + `
       float sad(vec2 o, vec2 d){ float e = 0.;
@@ -273,7 +274,8 @@
       void main(){
         vec4 k = texture2D(m, (floor(v * S / 16.) + .5) / vec2(30., 53.));
         vec2 d = floor((k.xy - .5) * 64. + .5) / S; float err = k.z * .5;
-        float l = texture2D(t, clamp(v - d, vec2(.002), vec2(.998))).r;
+        vec2 q = clamp(v - d, vec2(.002), vec2(.998)), half_ = d == vec2(0.) ? vec2(0.) : .5 / S;
+        float l = (texture2D(t, q + half_).r + texture2D(t, q - half_).r) * .5;      // softened as it moves, like a codec
         if (err > .015) {      // what movement can't explain, coarse and without fine noise, as a codec would keep it
           float r = 0.;
           for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
@@ -314,7 +316,8 @@
     function setup() {
       if (ready) return;
       P = { copy: program(COPY), move: program(MOVE), melt: program(MELT), trace: program(TRACE) };
-      [cur, prev, tcur, tprev, keep, fb, fb2] = Array.from({ length: 7 }, () => target(W, H)); mv = target(BW, BH);
+      [cur, prev, tcur, tprev, keep, fb, fb2, out] = Array.from({ length: 8 }, () => target(W, H)); mv = target(BW, BH); raw = texture();
+      for (const f of [fb, fb2]) { gl.bindTexture(gl.TEXTURE_2D, f.tex); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR); }
       gl.useProgram(prog); ready = true;
     }
     function pass(pr, to, texs, set) {
@@ -324,8 +327,56 @@
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.activeTexture(gl.TEXTURE0); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.useProgram(prog);
     }
-    const copy = (from, to, crop, grade) => pass(P.copy, to, [from], (u) => { gl.uniform4f(u.crop, ...crop); gl.uniform1f(u.grade, grade); });
+    const copy = (from, to, crop, grade, tapeTex) => pass(P.copy, to, [from, tapeTex], (u) => { gl.uniform4f(u.crop, ...crop); gl.uniform1f(u.grade, grade); gl.uniform1f(u.res, tapeTex ? TAPE : 0); });
     const texCam = texture();
+
+    // ── the codec ──
+    const small = document.createElement("canvas"); small.width = W; small.height = H;
+    const sctx = small.getContext("2d", { alpha: false });
+    let codec = null;
+    async function startCodec() {
+      if (codec || noCodec || !window.VideoEncoder || !window.VideoDecoder) return;
+      for (const name of ["avc1.42E01F", "vp8"]) {
+        const cfg = { codec: name, width: W, height: H, bitrate: 2.5e6, framerate: 30, latencyMode: "realtime" };
+        try { if (!(await VideoEncoder.isConfigSupported(cfg)).supported) continue; } catch (e) { continue; }
+        const me = { ok: false, shown: false, last: null, fresh: true, late: 0, stamp: 0 };
+        const bad = () => { if (codec === me) { noCodec = true; stopCodec(); } };
+        try {
+          me.dec = new VideoDecoder({ error: bad, output: (f) => { try { if (codec === me) { upload(raw, f); me.shown = true; } } finally { f.close(); } } });
+          me.enc = new VideoEncoder({ error: bad, output: (chunk, info) => {
+            if (codec !== me) return;
+            try {
+              if (info && info.decoderConfig && !me.ok) { me.dec.configure({ ...info.decoderConfig, optimizeForLatency: true }); me.ok = true; }
+              if (!me.ok) return;
+              const key = chunk.type === "key";
+              if (me.fresh && !key) return;
+              if (key && melting && !me.fresh) return;       // never let a full picture in while it's melted
+              me.fresh = false;
+              if (mode === "freeze") return;
+              if (mode === "glide" && me.last) { me.dec.decode(me.last); return; }
+              if (!key) me.last = chunk;
+              for (let i = key ? 1 : times; i > 0; i--) me.dec.decode(chunk);
+            } catch (e) { bad(); }
+          } });
+          me.enc.configure(cfg); codec = me; document.documentElement.dataset.cam = name; return;
+        } catch (e) { for (const d of [me.enc, me.dec]) try { if (d) d.close(); } catch (e2) { /* never opened */ } }
+      }
+    }
+    function stopCodec() {
+      const me = codec; codec = null; document.documentElement.dataset.cam = "gpu";
+      if (me) for (const d of [me.enc, me.dec]) try { if (d.state !== "closed") d.close(); } catch (e) { /* already closed */ }
+    }
+    let noCodec = new URLSearchParams(location.search).has("gpu"), mode = "", times = 1, wantKey = true;   // ?gpu tests the backup
+    function compress(crop) {
+      const [x, y, w, h] = crop, vw = vid.videoWidth, vh = vid.videoHeight;
+      sctx.setTransform(w < 0 ? -1 : 1, 0, 0, 1, w < 0 ? W : 0, 0);
+      sctx.drawImage(vid, (w < 0 ? x + w : x) * vw, y * vh, Math.abs(w) * vw, h * vh, 0, 0, W, H);
+      codec.late = codec.enc.encodeQueueSize > 6 || codec.dec.decodeQueueSize > 30 ? codec.late + 1 : 0;
+      if (codec.late > 60) { noCodec = true; stopCodec(); return; }
+      if (codec.enc.encodeQueueSize > 6) return;
+      const f = new VideoFrame(small, { timestamp: codec.stamp += 33333 });
+      codec.enc.encode(f, { keyFrame: wantKey }); wantKey = false; f.close();
+    }
 
     async function on(side) {
       const ask = ++asking;
@@ -335,12 +386,12 @@
       if (ask !== asking) { got.getTracks().forEach((k) => k.stop()); return; }
       stream = got;
       if (!vid) { vid = document.createElement("video"); vid.muted = vid.playsInline = true; vid.setAttribute("playsinline", ""); vid.setAttribute("muted", ""); }
-      vid.srcObject = stream; await vid.play();
+      vid.srcObject = stream; await vid.play(); await startCodec(); wantKey = true;
       const real = stream.getVideoTracks()[0].getSettings().facingMode;
       facing = side; seen = -1; fresh = 0; api.mirror = (real || side) !== "environment";
       stream.getVideoTracks()[0].addEventListener("ended", () => { if (cam && stream === got) setCam(false); });
     }
-    function off() { asking++; if (stream) stream.getTracks().forEach((k) => k.stop()); stream = null; if (vid) vid.srcObject = null; }
+    function off() { asking++; stopCodec(); if (stream) stream.getTracks().forEach((k) => k.stop()); stream = null; if (vid) vid.srcObject = null; }
 
     function step(want) {
       if (want === seen || !vid || vid.readyState < 2) return;
@@ -349,37 +400,44 @@
       upload(texCam, vid);
       // fill the tall frame from whatever shape the camera gives
       const a = vid.videoWidth / vid.videoHeight, b = W / H, w = a > b ? b / a : 1, h = a > b ? 1 : a / b;
-      copy(texCam, cur, api.mirror ? [0.5 + w / 2, 0.5 - h / 2, -w, h] : [0.5 - w / 2, 0.5 - h / 2, w, h], 1);
+      const crop = api.mirror ? [0.5 + w / 2, 0.5 - h / 2, -w, h] : [0.5 - w / 2, 0.5 - h / 2, w, h];
+      copy(texCam, cur, crop, 1);
       if (player.pull) player.pull();
       copy(player.tex, tcur, [0, 0, player.part, 1], 0);
       if (++fresh < 3) { copy(cur.tex, fb, [0, 0, 1, 1], 0); return; }      // nothing to compare with yet
-      if (!melting) return;
       const [shot, j] = lookup[want % tape.frames];
-      if (shot !== shotCam) { if (held && shotCam >= 0) { since = -1; cuts++; } shotCam = shot; }
+      if (melting && shot !== shotCam) { if (held && shotCam >= 0) { since = -1; cuts++; } shotCam = shot; }
       since++;
-      if (frozen && (!held || since > 9)) {                       // break: one big movement from the frozen frame to now
-        frozen = false; find(cur, keep); apply(cur, keep, 1, 1);
-      } else if (held && since < 10 && cuts % 2 === 0) {          // hold still until then
-        if (!frozen) { frozen = true; copy(prev.tex, keep, [0, 0, 1, 1], 0); }
-        return;
-      } else if (held && since < 12 && cuts % 2) apply(cur, prev, 2, 0);      // glide: the last movement runs on
-      else { find(cur, prev); held ? apply(cur, prev, STRETCH, 0.3) : apply(cur, prev, 1, 1); }
+      const onCut = held && since < (cuts % 2 ? 12 : 9);
+      mode = !onCut ? "" : cuts % 2 ? "glide" : "freeze";
+      times = held ? (sincePress++ < 30 || since < 40 ? STRETCH : 2) : 1;
+      if (codec) {
+        compress(crop);
+        if (codec && codec.shown) copy(raw, out, [0, 0, 1, 1], 1, melting ? tcur.tex : null);
+        if (codec) return;
+      }
+      if (!melting) return;
+      if (frozen && mode !== "freeze") { frozen = false; find(cur, keep); apply(cur, keep, 1); }      // one big movement, from the frozen frame to now
+      else if (mode === "freeze") { if (!frozen) { frozen = true; copy(prev.tex, keep, [0, 0, 1, 1], 0); } return; }
+      else if (mode === "glide") apply(cur, prev, 2, 0);
+      else { find(cur, prev); apply(cur, prev, times); }
       if (TAPE && j > 2) {
         pass(P.trace, fb2, [fb.tex, tcur.tex, tprev.tex], (u) => { gl.uniform1f(u.res, TAPE); gl.uniform1f(u.seed, want % 97); });
         [fb, fb2] = [fb2, fb];
       }
     }
     const find = (now, was) => pass(P.move, mv, [null, now.tex, was.tex, null]);      // where did each block go?
-    function apply(now, was, times, res) {                                            // push the melted picture that way
-      for (let i = 0; i < times; i++) {
-        pass(P.melt, fb2, [fb.tex, now.tex, was.tex, mv.tex], (u) => gl.uniform1f(u.res, i ? res : Math.min(1, res * 2)));
+    function apply(now, was, n, res) {                                            // push the melted picture that way
+      for (let i = 0; i < n; i++) {
+        pass(P.melt, fb2, [fb.tex, now.tex, was.tex, mv.tex], (u) => gl.uniform1f(u.res, res === undefined ? 1 : res));
         [fb, fb2] = [fb2, fb];
       }
     }
     const api = {
       mirror: true, on, off, step,
-      press: (again) => { since = 99; shotCam = -1; cuts = 0; frozen = false; if (!again && fresh >= 1) copy(cur.tex, fb, [0, 0, 1, 1], 0); },
-      draw: (now) => paint(now, [cur.tex, 0, 1], melting ? [fb.tex, 0, 1] : null),
+      press: (again) => { since = 99; sincePress = 0; shotCam = -1; cuts = 0; frozen = false; if (!again && fresh >= 1) copy(cur.tex, fb, [0, 0, 1, 1], 0); },
+      settle: () => { wantKey = true; },
+      draw: (now) => paint(now, [cur.tex, 0, 1], !melting ? null : codec ? (codec.shown ? [out.tex, 0, 1] : null) : [fb.tex, 0, 1]),
       flip: () => on(facing === "user" ? "environment" : "user"),
     };
     return api;
@@ -525,7 +583,7 @@
     if (lp) lp.frequency.setTargetAtTime(OPEN, ac.currentTime, 0.02);
   }
   // end the melt at once, with no linger: changing camera, starting or ending a recording
-  function snap() { release(); if (melting) { melting = false; heal = 1; player.settle(); } }
+  function snap() { release(); if (melting) { melting = false; heal = 1; player.settle(); camera.settle(); } }
   function healing(now) {
     const dt = Math.min(0.1, (now - lastNow) / 1000); lastNow = now;
     if (!melting) return;
