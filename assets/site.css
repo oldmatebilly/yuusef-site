@@ -989,7 +989,12 @@ html.snk-open { overflow: hidden; }
 .mosh-strip > * { position: relative; z-index: 1; }
 .ms-title { font-family: var(--f-display); font-size: clamp(46px, 11vw, 76px); line-height: 0.95; color: var(--bone); text-shadow: 0 2px 16px #000; }
 .ms-text { font-family: var(--f-ui); font-size: 20px; line-height: 1.1; letter-spacing: 0.08em; color: var(--bone); text-shadow: 0 0 8px #000, 0 1px 0 #000; }
-/* phones: the whole menu on one line, sized to the screen */
-@media (max-width: 760px) { .osd nav { flex-wrap: nowrap; white-space: nowrap; gap: clamp(6px, 2.2vw, 16px); font-size: clamp(13px, 4.4vw, 20px); letter-spacing: 0.03em; } }
+/* phones: two lines, MOSH and GUESTBOOK together on the second */
+@media (max-width: 760px) {
+  .osd nav { flex-wrap: wrap; gap: 6px clamp(12px, 5vw, 26px); font-size: clamp(18px, 5.4vw, 23px); line-height: 1.2; white-space: nowrap; }
+  .osd nav::before { content: ""; order: 1; flex: 0 0 100%; height: 0; margin-bottom: -6px; }
+  .osd nav a[href="/mosh/"], .osd nav a[href="#guestbook"] { order: 2; padding-inline: 6px; }
+}
+@media (min-width: 761px) and (max-width: 960px) { .osd nav { gap: 10px; font-size: 17px; letter-spacing: 0.02em; } }
 @media (prefers-reduced-motion: reduce) { .mosh-strip::before { transition: none; } }
 @media (max-width: 760px) { .mosh-strip::before { background-size: auto 168%; background-position: 50% 42%; } }
