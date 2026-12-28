@@ -951,7 +951,7 @@ html.snk-open { overflow: hidden; }
 .snk-board li b { color: #ff4a5f; font-weight: normal; }
 .snk-board li.me { color: var(--bone); }
 .snk-msg { font-size: 20px; }
-.snk-pad { display: none; grid-template-columns: repeat(3, 64px); grid-template-rows: repeat(2, 48px); gap: 6px; justify-content: center; }
+.snk-pad { position: relative; display: none; grid-template-columns: repeat(3, 64px); grid-template-rows: repeat(2, 48px); gap: 6px; justify-content: center; }
 .snk-pad button {
   font: inherit; font-size: 22px; color: var(--bone); background: linear-gradient(180deg, #2a2528, #151214);
   border: 1px solid #000; box-shadow: inset 0 1px 0 rgba(255,255,255,0.12); touch-action: manipulation; -webkit-tap-highlight-color: transparent;
@@ -961,7 +961,9 @@ html.snk-open { overflow: hidden; }
 .snk-pad [data-dir="left"] { grid-column: 1; grid-row: 2; }
 .snk-pad [data-dir="down"] { grid-column: 2; grid-row: 2; }
 .snk-pad [data-dir="right"] { grid-column: 3; grid-row: 2; }
-.snk-pad [data-dir="pause"] { grid-column: 3; grid-row: 1; font-size: 18px; }
+/* pause sits at the far right edge, away from the arrows, so a thumb on the pad can't hit it */
+.snk-pad [data-dir="pause"] { position: absolute; top: 0; right: 0; width: 46px; height: 40px; font-size: 18px; }
+@media (max-width: 370px) { .snk-pad { grid-template-columns: repeat(3, 54px); } .snk-pad [data-dir="pause"] { width: 42px; } }
 @media (hover: none), (max-width: 700px) { .snk-pad { display: grid; } }
 @media (max-width: 600px) {
   .snk-box { padding: 10px; gap: 8px; }
