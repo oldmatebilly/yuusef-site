@@ -1,8 +1,8 @@
 // yuusef.com/mosh — the mosh booth.
 // A real datamosh, done live. tape.bin holds 8 short shots as compressed video (VP8): each shot is one full picture
 // followed by frames that only say what moved. Holding feeds the decoder the movement of a different shot and never
-// its full picture, so the image on screen gets dragged around by someone else's motion. Letting go shows the clean
-// tape again. With the camera on, the same idea runs on the graphics chip (see "the camera"). Browsers without a video decoder get tape-lite.mp4 instead: clean on the left half, melted on the right.
+// its full picture, so the image on screen gets dragged around by someone else's motion. Letting go leaves the melt
+// running for a moment, then heals back to the clean tape in patches. With the camera on, the same idea runs on the graphics chip (see "the camera"). Browsers without a video decoder get tape-lite.mp4 instead: clean on the left half, melted on the right.
 (function mosh() {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -10,6 +10,9 @@
   const SONG_PAD = 0.2;        // song.m4a carries 0.2 s of real song before the loop starts, so the join is clean
   const BLOOM = 5;             // the first moves after a press or a cut are applied twice: a harder smear
   const MUFFLE = 700, OPEN = 20000;   // low-pass on the song: held / let go
+  const LINGER = 0.7, HEAL = 1.6;     // seconds after letting go: fully melted, then healing back block by block
+  // one light effect per press, changing at each cut. 0 plain, 1 ghost, 2 drip, 3 edges, 4 one-bit dither
+  const FX = [1, 2, 0, 3, 1, 4, 0, 2];
   const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const stage = $("m-stage"), view = $("m-view"), card = $("m-card"), startBtn = $("m-start"),
@@ -19,22 +22,49 @@
   const gl = view.getContext("webgl", { alpha: false, antialias: false, preserveDrawingBuffer: false });
   if (!gl) return fail("THIS BROWSER CAN'T PLAY THE TAPE");
   const FS = `precision highp float;
-    varying vec2 v; uniform sampler2D t; uniform float time, held, calm; uniform vec2 part;
+    varying vec2 v; uniform sampler2D t, t2; uniform float time, wear, calm, heal, fx, amt; uniform vec2 part, part2;
+    float melted;
     float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-    float s(vec2 p){ p = clamp(p, vec2(.004), vec2(.996)); return texture2D(t, vec2(part.x + p.x * part.y, p.y)).r; }
+    float s(vec2 p){ p = clamp(p, vec2(.004), vec2(.996));
+      return mix(texture2D(t, vec2(part.x + p.x * part.y, p.y)).r, texture2D(t2, vec2(part2.x + p.x * part2.y, p.y)).r, melted); }
     vec3 tint(float l){
       vec3 a = vec3(.030,.020,.026), b = vec3(.58,.07,.12), c = vec3(.88,.36,.35), d = vec3(.93,.88,.82);
       return l < .4 ? mix(a, b, l / .4) : l < .8 ? mix(b, c, (l - .4) / .4) : mix(c, d, (l - .8) / .2);
     }
+    float bayer2(vec2 a){ a = floor(a); return fract(a.x / 2. + a.y * a.y * .75); }
+    float bayer(vec2 a){ return bayer2(a * .25) * .0625 + bayer2(a * .5) * .25 + bayer2(a); }
     void main(){
+      // healing: every 16 px block picks its own moment to come back, neighbours roughly together
+      vec2 blk = floor(v * vec2(30., 53.));
+      melted = step(heal * 1.02, .55 * h(floor(blk / 4.) + 3.) + .45 * h(blk));
+      if (heal >= 1.) melted = 0.;
+      float a = amt * melted;
       float row = floor(v.y * 424.), tk = floor(time * 30.);
       vec2 p = v;
-      float w = (h(vec2(row, tk)) - .5) * .0016 * (1. + held);
+      float w = (h(vec2(row, tk)) - .5) * .0016 * (1. + wear);
       float head = smoothstep(.978, 1., v.y);
       p.x += (w + head * (.02 + .03 * h(vec2(floor(row / 3.), tk)))) * (1. - calm);
+      if (fx > 1.5 && fx < 2.5) {          // drip: some columns get pulled down like wet paint
+        float col = floor(v.x * 80.), top = .12 + .7 * h(vec2(floor(col / 5.), 7.)) + .06 * h(vec2(col, 2.));
+        float len = a * (.10 + .32 * h(vec2(col, 5.)));
+        if (h(vec2(floor(col / 5.), 9.)) > .45 && p.y > top) p.y = p.y < top + len ? top + (p.y - top) * .06 : p.y - len * .94 * exp(-(p.y - top - len) * 9.);
+      }
       float l = s(p);
       float soft = (s(p - vec2(.006, 0.)) + s(p - vec2(.013, 0.)) + s(p + vec2(.004, 0.))) / 3.;
       vec3 col = tint(l) * .72 + tint(soft) * .28;
+      if (fx > .5 && fx < 1.5) {           // ghost: a red double to one side, a pale one to the other
+        float o = .012 + .030 * a, g1 = s(p + vec2(o, 0.)), g2 = s(p - vec2(o, .004));
+        col = mix(col, max(col * .82, vec3(g1 * .85, g1 * .05, g1 * .12)), a);
+        col += vec3(.93, .80, .74) * smoothstep(.55, 1., g2) * .32 * a;
+      } else if (fx > 2.5 && fx < 3.5) {   // edges: the outlines light up, the rest sinks
+        vec2 e = vec2(1.6 / 480., 1.6 / 848.);
+        float g = length(vec2(s(p + vec2(e.x, 0.)) - s(p - vec2(e.x, 0.)), s(p + vec2(0., e.y)) - s(p - vec2(0., e.y))));
+        col = mix(col, col * .45 + vec3(.93, .74, .68) * smoothstep(.05, .38, g), a * .9);
+      } else if (fx > 3.5) {               // dither: one-bit print
+        vec2 c = floor(v * vec2(240., 424.));
+        float bit = step(bayer(c) * .8 + .1, s((c + .5) / vec2(240., 424.)));
+        col = mix(col, mix(vec3(.09, .02, .035), vec3(.90, .62, .56), bit), a * .8);
+      }
       col *= .90 + .10 * sin(v.y * 424. * 6.2832);
       col += (h(floor(v * vec2(480., 848.)) + tk * 1.7 * (1. - calm)) - .5) * .085;
       gl_FragColor = vec4(col, 1.);
@@ -51,7 +81,8 @@
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.bindAttribLocation(prog, 0, "a"); gl.linkProgram(prog); gl.useProgram(prog);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  const U = {}; for (const n of ["time", "held", "calm", "part"]) U[n] = gl.getUniformLocation(prog, n);
+  const U = {}; for (const n of ["time", "wear", "calm", "part", "part2", "heal", "fx", "amt"]) U[n] = gl.getUniformLocation(prog, n);
+  gl.uniform1i(gl.getUniformLocation(prog, "t"), 0); gl.uniform1i(gl.getUniformLocation(prog, "t2"), 1);
   const texture = () => {
     const x = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, x);
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
@@ -72,18 +103,28 @@
     spare.getContext("2d").drawImage(src, 0, 0);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, spare);
   }
-  function paint(tex, x, w, now) {
+  // clean and melt are [texture, left edge, width]; heal says how much of the melt has gone
+  function paint(now, clean, melt) {
+    const gone = melt ? heal : 1; melt = melt || clean;
     gl.viewport(0, 0, view.width, view.height);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.uniform1f(U.time, (now / 1000) % 100); gl.uniform1f(U.held, held ? 1 : 0); gl.uniform1f(U.calm, calm ? 1 : 0);
-    gl.uniform2f(U.part, x, w);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, melt[0]);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, clean[0]);
+    gl.uniform1f(U.time, (now / 1000) % 100); gl.uniform1f(U.wear, 1 - gone); gl.uniform1f(U.calm, calm ? 1 : 0);
+    gl.uniform1f(U.heal, gone); gl.uniform1f(U.fx, fx);
+    gl.uniform1f(U.amt, 0.45 + 0.55 * Math.exp(-Math.max(0, now - fxAt) / 700));      // strongest on the beat, then settles
+    gl.uniform2f(U.part, clean[1], clean[2]); gl.uniform2f(U.part2, melt[1], melt[2]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
   }
 
   // ── state ──
   let tape = null, lookup = [], held = false, live = false, player = null;
   let cam = null, rec = null, reviewing = false;      // camera on, recording, looking at a finished recording
-  const tapeHeld = () => held && !cam;
+  let melting = false, heal = 1, letGo = 0, lastNow = 0;   // melting covers the hold and the linger after it
+  let fx = 0, fxAt = 0, fxN = 0, shotNow = -1;
+  const fxTest = new URLSearchParams(location.search).get("fx");      // yuusef.com/mosh/?fx=2 keeps one effect on
+  const nextFx = (now) => { fx = fxTest !== null ? +fxTest : FX[fxN++ % FX.length]; fxAt = now; };
+  const tapeMelt = () => melting && !cam;
   let ac = null, songOut = null, songIn = null, src = null, lp = null, gain = null, songBuf = null, t0 = 0, muted = false, startedAt = performance.now();
   const pos = () => {      // seconds since the tape started; the song is the clock once it plays
     if (live && src) return Math.max(0, ac.currentTime - t0 - (rec ? 0 : ac.outputLatency || ac.baseLatency || 0));
@@ -123,11 +164,15 @@
     this.press = () => {
       if (at < 0) return;
       const [k, j] = lookup[at % tape.frames];
-      if (!synced) { run(melt, k, j); synced = true; }
-      dk = (k + 1) % shots.length; dj = 1; meltFrom = stamp + 1; meltShown = -1;
+      const again = meltShown >= 0 && meltFrom < Infinity;     // pressed again before it healed: keep melting what's there
+      if (!again) {
+        if (!synced) { run(melt, k, j); synced = true; }
+        meltFrom = stamp + 1; meltShown = -1;
+      }
+      dk = (k + 1) % shots.length; dj = 1;
       push();                 // melt on the press itself, not on the next frame
     };
-    this.release = () => { synced = false; meltFrom = Infinity; };
+    this.settle = () => { synced = false; meltFrom = Infinity; meltShown = -1; };
     function push() {
       if (dj >= shots[dk].length) { dk = (dk + 1) % shots.length; dj = 1; }
       feed(melt, dk, dj, ++stamp);
@@ -139,7 +184,7 @@
       if (at < 0 || want - at > 20 || want < at) {     // first frame, or the page was asleep: jump there
         const [k, j] = lookup[want % tape.frames];
         run(clean, k, j); at = want;
-        if (!tapeHeld()) synced = false;
+        if (!tapeMelt()) synced = false;
         return;
       }
       // a device that can't keep up gets the ready-made version
@@ -149,13 +194,13 @@
         at++;
         const [k, j] = lookup[at % tape.frames];
         feed(clean, k, j, ++stamp);
-        if (tapeHeld()) {
+        if (tapeMelt()) {
           if (j === 0) { dk = (k + 1) % shots.length; dj = 1; }    // new smear lands on the beat
           push();
         } else if (j === 0 || synced) { feed(melt, k, j, ++stamp); synced = true; }
       }
     };
-    this.draw = (now) => paint(tapeHeld() && meltShown >= 0 ? texMelt : texClean, 0, 1, now);
+    this.draw = (now) => paint(now, [texClean, 0, 1], tapeMelt() && meltShown >= 0 ? [texMelt, 0, 1] : null);
     this.close = () => { dead = true; for (const d of [clean, melt]) try { if (d && d.state !== "closed") d.close(); } catch (e) { /* already closed */ } };
   }
 
@@ -170,7 +215,7 @@
       vid.addEventListener("loadeddata", ok, { once: true }); vid.addEventListener("error", no, { once: true });
       vid.load(); vid.play().catch(() => {});
     });
-    this.press = this.release = () => {};
+    this.press = this.settle = () => {};
     this.step = () => {
       if (vid.paused && !calmIdle()) vid.play().catch(() => {});
       const p = pos() % tape.loop, now = performance.now();
@@ -178,7 +223,7 @@
       if (d > 0.12 && !vid.seeking && now - nudged > 1500) { vid.currentTime = p; nudged = now; }
     };
     this.pull = () => { if (vid.readyState >= 2) upload(texClean, vid); };
-    this.draw = (now) => { this.pull(); paint(texClean, held ? 0.5 : 0, 0.5, now); };
+    this.draw = (now) => { this.pull(); paint(now, [texClean, 0, 0.5], melting ? [texClean, 0.5, 0.5] : null); };
     this.close = () => vid.pause();
   }
   const calmIdle = () => calm && !live;
@@ -292,7 +337,7 @@
       if (player.pull) player.pull();
       copy(player.tex, tcur, [0, 0, player.part, 1], 0);
       if (++fresh < 3) { copy(cur.tex, fb, [0, 0, 1, 1], 0); return; }      // nothing to compare with yet
-      if (!held) return;
+      if (!melting) return;
       const j = lookup[want % tape.frames][1];
       since = j === 0 ? 0 : since + 1;
       if (j < 3 && since < 3) return;                                        // the cut itself has no movement
@@ -304,8 +349,8 @@
     }
     const api = {
       mirror: true, on, off, step,
-      press: () => { since = 3; if (fresh >= 1) copy(cur.tex, fb, [0, 0, 1, 1], 0); },
-      draw: (now) => paint(held ? fb.tex : cur.tex, 0, 1, now),
+      press: (again) => { since = 3; if (!again && fresh >= 1) copy(cur.tex, fb, [0, 0, 1, 1], 0); },
+      draw: (now) => paint(now, [cur.tex, 0, 1], melting ? [fb.tex, 0, 1] : null),
       flip: () => on(facing === "user" ? "environment" : "user"),
     };
     return api;
@@ -321,11 +366,11 @@
     : e && e.name === "NotFoundError" ? "NO CAMERA FOUND"
     : INAPP ? OUTSIDE + " TO USE THE CAMERA" : "THE CAMERA WON'T START. IS ANOTHER APP USING IT?", 7000);
   async function setCam(want) {
-    release();
+    snap();
     if (!want) { cam = null; camera.off(); }
     else {
       camBtn.disabled = true;
-      try { await camera.on("user"); release(); cam = camera; say("HOLD TO MELT YOURSELF"); if (ac && !reviewing) ac.resume(); }
+      try { await camera.on("user"); snap(); cam = camera; say("HOLD TO MELT YOURSELF"); if (ac && !reviewing) ac.resume(); }
       catch (e) { camera.off(); camError(e); }
       camBtn.disabled = false;
     }
@@ -339,7 +384,7 @@
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) camBtn.hidden = true;
   camBtn.addEventListener("click", () => setCam(!cam));
   flipBtn.addEventListener("click", async () => {
-    release(); flipBtn.disabled = true;
+    snap(); flipBtn.disabled = true;
     try { await camera.flip(); } catch (e) { await setCam(false); camError(e); }
     flipBtn.disabled = false;
   });
@@ -375,7 +420,7 @@
   }
   function countIn() {
     let n = 3;
-    release(); recT.textContent = "CANCEL"; countEl.hidden = false; countEl.textContent = n;
+    snap(); recT.textContent = "CANCEL"; countEl.hidden = false; countEl.textContent = n;
     counting = setInterval(() => {
       if (--n) { countEl.textContent = n; return; }
       stopCount(); roll();
@@ -384,7 +429,7 @@
   }
   function stopCount() { clearInterval(counting); counting = 0; countEl.hidden = true; recUi(); }
   function roll() {
-    release();
+    snap(); fxN = 0;
     let s = null;
     try {
       s = film.captureStream(30);
@@ -406,11 +451,11 @@
   }
   function stopRec() {
     if (!rec) return;
-    const { m } = rec; rec = null; release(); recUi();
+    const { m } = rec; rec = null; snap(); recUi();
     if (m.state !== "inactive") m.stop();
   }
   function review() {
-    reviewing = true; release(); if (ac) ac.suspend();
+    reviewing = true; snap(); if (ac) ac.suspend();
     if (clipUrl) URL.revokeObjectURL(clipUrl);
     clipUrl = URL.createObjectURL(file); clip.src = clipUrl; takeEl.hidden = false; holdBtn.disabled = true;
     clip.play().catch(() => {});
@@ -434,19 +479,31 @@
   // ── the hold ──
   function press() {
     if (held || !player || reviewing) return;
-    held = true; cam ? cam.press() : player.press();
+    const again = melting, now = performance.now();
+    held = melting = true; if (!again) heal = 0;
+    nextFx(now); cam ? cam.press(again) : player.press();
     if (live) {
       stage.classList.add("held"); holdBtn.classList.add("on");
-      stateEl.textContent = "TRACKING LOST"; holdBtn.textContent = "LET GO TO SNAP BACK";
+      stateEl.textContent = "TRACKING LOST"; holdBtn.textContent = "LET GO TO HEAL";
       if (lp) lp.frequency.setTargetAtTime(MUFFLE, ac.currentTime, 0.05);
     }
   }
   function release() {
     if (!held) return;
-    held = false; player.release();
+    held = false; letGo = performance.now();
     stage.classList.remove("held"); holdBtn.classList.remove("on");
     stateEl.textContent = "PLAY \u25B6"; holdBtn.textContent = "HOLD TO MELT";
     if (lp) lp.frequency.setTargetAtTime(OPEN, ac.currentTime, 0.02);
+  }
+  // end the melt at once, with no linger: changing camera, starting or ending a recording
+  function snap() { release(); if (melting) { melting = false; heal = 1; player.settle(); } }
+  function healing(now) {
+    const dt = Math.min(0.1, (now - lastNow) / 1000); lastNow = now;
+    if (!melting) return;
+    if (held) { heal = Math.max(0, heal - dt / 0.12); return; }
+    const t = (now - letGo) / 1000 - LINGER;
+    if (t > 0) heal = Math.max(heal, t / HEAL);
+    if (heal >= 1) snap();
   }
   for (const el of [stage, holdBtn]) {
     el.addEventListener("pointerdown", (e) => {
@@ -464,7 +521,7 @@
   addEventListener("blur", () => { if (live) release(); });
   document.addEventListener("visibilitychange", () => {
     if (live) release();
-    if (document.hidden) { if (counting) stopCount(); stopRec(); }
+    if (document.hidden) { snap(); if (counting) stopCount(); stopRec(); }
     if (ac) document.hidden || reviewing ? ac.suspend() : ac.resume();
   });
 
@@ -489,7 +546,7 @@
       songIn = buf; playFromTop();
       soundBtn.hidden = false;
     } catch (e) { src = lp = gain = songIn = songOut = null; startedAt = performance.now(); }   // no sound? the picture still works
-    if (held) release();
+    snap();
     live = true; card.hidden = true; $("m-tools").hidden = false; holdBtn.disabled = false; stage.classList.add("live");
     holdBtn.focus({ preventScroll: true });
   });
@@ -503,10 +560,13 @@
     requestAnimationFrame(tick);
     if (!player || document.hidden || reviewing) return;
     const p = calmIdle() ? 2 : pos(), want = Math.floor((p / tape.loop) * tape.frames);
+    healing(now);
+    const shot = lookup[want % tape.frames][0];
+    if (shot !== shotNow) { shotNow = shot; if (held) nextFx(now); }      // a new effect lands with each cut
     player.step(want);
     if (cam) cam.step(want);
-    // before the tap, the tape melts by itself: about 2.6 s melted, 1.7 s clean
-    if (!live && !calm) { const m = p % 4.3 > 1.2 && p % 4.3 < 3.8; if (m !== held) m ? press() : release(); }
+    // before the tap, the tape melts by itself: about 2 s melted, then it heals
+    if (!live && !calm) { const m = p % 5.8 > 1.2 && p % 5.8 < 3.2; if (m !== held) m ? press() : release(); }
     (cam || player).draw(now);
     if (rec) {
       drawFilm();
