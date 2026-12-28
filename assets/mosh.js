@@ -274,7 +274,14 @@
         vec4 k = texture2D(m, (floor(v * S / 16.) + .5) / vec2(30., 53.));
         vec2 d = floor((k.xy - .5) * 64. + .5) / S; float err = k.z * .5;
         float l = texture2D(t, clamp(v - d, vec2(.002), vec2(.998))).r;
-        if (err > .015) l += (texture2D(c, v).r - texture2D(p, v - d).r) * res;
+        if (err > .015) {      // what movement can't explain, coarse and without fine noise, as a codec would keep it
+          float r = 0.;
+          for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+            vec2 o = (vec2(float(x), float(y)) * 2. - 1.) * 2.5 / S;
+            r += texture2D(c, v + o).r - texture2D(p, v - d + o).r;
+          }
+          r *= .25; l += sign(r) * max(abs(r) - .025, 0.) * res;
+        }
         gl_FragColor = vec4(vec3(clamp(l, 0., 1.)), 1.); }`;
     const TRACE = HEAD + `
       void main(){
@@ -356,7 +363,7 @@
         if (!frozen) { frozen = true; copy(prev.tex, keep, [0, 0, 1, 1], 0); }
         return;
       } else if (held && since < 12 && cuts % 2) apply(cur, prev, 2, 0);      // glide: the last movement runs on
-      else { find(cur, prev); held ? apply(cur, prev, STRETCH, 0.6) : apply(cur, prev, 1, 1); }
+      else { find(cur, prev); held ? apply(cur, prev, STRETCH, 0.3) : apply(cur, prev, 1, 1); }
       if (TAPE && j > 2) {
         pass(P.trace, fb2, [fb.tex, tcur.tex, tprev.tex], (u) => { gl.uniform1f(u.res, TAPE); gl.uniform1f(u.seed, want % 97); });
         [fb, fb2] = [fb2, fb];
