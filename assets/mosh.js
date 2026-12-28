@@ -488,7 +488,8 @@
         saveBtn = $("m-save"), shareBtn = $("m-share"), againBtn = $("m-again"), takeMsg = $("m-take-msg");
   const film = document.createElement("canvas"); film.width = 720; film.height = 1280;
   const pen = film.getContext("2d");
-  const TYPES = ["video/mp4;codecs=avc1.42E01F,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+  // H.264 with AAC first: the one kind of MP4 every gallery and app takes. A bare "video/mp4" can hide other formats
+  const TYPES = ["video/mp4;codecs=avc1.42E01F,mp4a.40.2", "video/mp4;codecs=avc1.4D401F,mp4a.40.2", "video/mp4;codecs=avc1.64001F,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4;codecs=avc1.42E01F,opus", "video/mp4;codecs=avc1.64001F,opus", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
   const TYPE = window.MediaRecorder && film.captureStream && MediaRecorder.isTypeSupported ? TYPES.find((x) => MediaRecorder.isTypeSupported(x)) : null;
   if (!TYPE) recBtn.hidden = true;
   let counting = 0, file = null, clipUrl = "";
