@@ -484,7 +484,7 @@
       gain = ac.createGain(); gain.gain.value = 0.8;
       lp.connect(gain).connect(ac.destination);
       if (ac.createMediaStreamDestination) {      // recordings get the song straight, even with SOUND OFF
-        const g = ac.createGain(); g.gain.value = 0.9; songOut = ac.createMediaStreamDestination(); lp.connect(g).connect(songOut);
+        const g = ac.createGain(); g.gain.value = 0.75; songOut = ac.createMediaStreamDestination(); lp.connect(g).connect(songOut);
       }
       songIn = buf; playFromTop();
       soundBtn.hidden = false;
