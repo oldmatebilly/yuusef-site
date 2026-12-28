@@ -11,6 +11,9 @@
   const BLOOM = 5;             // the first moves after a press or a cut are applied twice: a harder smear
   const MUFFLE = 700, OPEN = 20000;   // low-pass on the song: held / let go
   const LINGER = 0.7, HEAL = 1.6;     // seconds after letting go: fully melted, then healing back block by block
+  const STRETCH = 4;                  // camera: how many times each of your movements is applied while held
+  const TAPE = 0.12;                  // camera: how strongly yuusef's footage shows through, 0 to 1
+  const CAM_FX = 0.55;                // camera: how strong the light effects are, next to 1 on the tape
   // one light effect per press, changing at each cut. 0 plain, 1 ghost, 2 drip, 3 edges, 4 one-bit dither
   const FX = [1, 2, 0, 3, 1, 4, 0, 2];
   const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -111,7 +114,7 @@
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, clean[0]);
     gl.uniform1f(U.time, (now / 1000) % 100); gl.uniform1f(U.wear, 1 - gone); gl.uniform1f(U.calm, calm ? 1 : 0);
     gl.uniform1f(U.heal, gone); gl.uniform1f(U.fx, fx);
-    gl.uniform1f(U.amt, 0.45 + 0.55 * Math.exp(-Math.max(0, now - fxAt) / 700));      // strongest on the beat, then settles
+    gl.uniform1f(U.amt, (cam ? CAM_FX : 1) * (0.45 + 0.55 * Math.exp(-Math.max(0, now - fxAt) / 700)));      // strongest on the beat, then settles
     gl.uniform2f(U.part, clean[1], clean[2]); gl.uniform2f(U.part2, melt[1], melt[2]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
@@ -237,15 +240,16 @@
 
   // ── the camera ──
   // Works like a video codec does, on the graphics chip: split the picture into 16 px blocks, find how far each block
-  // moved since the last frame, and store only that movement plus what's left over. Holding applies those movements to a
-  // frozen picture of you. Right after a press and after each cut the movement comes from the tape instead, so yuusef's
-  // footage pushes through your face on the beat.
+  // moved since the last frame, and store only that movement plus what's left over. Holding never refreshes the picture and
+  // applies each of your movements several times over, so you smear yourself. On each cut of the song it either lets the
+  // last movement run on by itself, or freezes for a third of a second and then tears through to where you are now.
+  // yuusef's footage only leaves a faint trace.
   const camera = (() => {
     const W = 480, H = 848, BW = 30, BH = 53;
-    let ready = false, P = {}, cur, prev, tcur, tprev, mv, fb, fb2;
-    let stream = null, vid = null, facing = "user", seen = -1, since = 0, fresh = 0, asking = 0;
+    let ready = false, P = {}, cur, prev, tcur, tprev, keep, mv, fb, fb2;
+    let stream = null, vid = null, facing = "user", seen = -1, since = 99, shotCam = -1, cuts = 0, frozen = false, fresh = 0, asking = 0;
     const VS2 = "attribute vec2 a; varying vec2 v; void main(){ v = a * .5 + .5; gl_Position = vec4(a, 0., 1.); }";
-    const HEAD = "precision highp float; varying vec2 v; uniform sampler2D t, c, p, m; uniform vec4 crop; uniform float grade, mul; const vec2 S = vec2(480., 848.);";
+    const HEAD = "precision highp float; varying vec2 v; uniform sampler2D t, c, p, m; uniform vec4 crop; uniform float grade, res, seed; const vec2 S = vec2(480., 848.);";
     const COPY = HEAD + `void main(){
       vec3 q = texture2D(t, crop.xy + v * crop.zw).rgb;
       float l = mix(q.r, dot(q, vec3(.299, .587, .114)), grade);
@@ -269,9 +273,14 @@
       void main(){
         vec4 k = texture2D(m, (floor(v * S / 16.) + .5) / vec2(30., 53.));
         vec2 d = floor((k.xy - .5) * 64. + .5) / S; float err = k.z * .5;
-        float now = texture2D(c, v).r, was = texture2D(p, v - d).r;
-        float l = texture2D(t, clamp(v - d * mul, vec2(.002), vec2(.998))).r;
-        if (err > .20) l = now; else if (err > .022) l += (now - was) * .75;
+        float l = texture2D(t, clamp(v - d, vec2(.002), vec2(.998))).r;
+        if (err > .015) l += (texture2D(c, v).r - texture2D(p, v - d).r) * res;
+        gl_FragColor = vec4(vec3(clamp(l, 0., 1.)), 1.); }`;
+    const TRACE = HEAD + `
+      void main(){
+        float l = texture2D(t, v).r, e = texture2D(c, v).r - texture2D(p, v).r;
+        float n = fract(sin(dot(gl_FragCoord.xy + seed, vec2(12.9898, 78.233))) * 43758.5453) - .5;
+        if (abs(e) > .02) l += e * res + n / 255.;
         gl_FragColor = vec4(vec3(clamp(l, 0., 1.)), 1.); }`;
     const program = (fs) => {
       const q = gl.createProgram();
@@ -284,7 +293,7 @@
       if (!gl.getProgramParameter(q, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(q));
       const u = {}; gl.useProgram(q);
       ["t", "c", "p", "m"].forEach((n, i) => gl.uniform1i(gl.getUniformLocation(q, n), i));
-      for (const n of ["crop", "grade", "mul"]) u[n] = gl.getUniformLocation(q, n);
+      for (const n of ["crop", "grade", "res", "seed"]) u[n] = gl.getUniformLocation(q, n);
       return { q, u };
     };
     const target = (w, h) => {
@@ -297,8 +306,8 @@
     };
     function setup() {
       if (ready) return;
-      P = { copy: program(COPY), move: program(MOVE), melt: program(MELT) };
-      [cur, prev, tcur, tprev, fb, fb2] = Array.from({ length: 6 }, () => target(W, H)); mv = target(BW, BH);
+      P = { copy: program(COPY), move: program(MOVE), melt: program(MELT), trace: program(TRACE) };
+      [cur, prev, tcur, tprev, keep, fb, fb2] = Array.from({ length: 7 }, () => target(W, H)); mv = target(BW, BH);
       gl.useProgram(prog); ready = true;
     }
     function pass(pr, to, texs, set) {
@@ -338,18 +347,31 @@
       copy(player.tex, tcur, [0, 0, player.part, 1], 0);
       if (++fresh < 3) { copy(cur.tex, fb, [0, 0, 1, 1], 0); return; }      // nothing to compare with yet
       if (!melting) return;
-      const j = lookup[want % tape.frames][1];
-      since = j === 0 ? 0 : since + 1;
-      if (j < 3 && since < 3) return;                                        // the cut itself has no movement
-      const tapeTurn = since < 14 && since % 3 !== 2;
-      const [now, was] = tapeTurn ? [tcur, tprev] : [cur, prev];
-      pass(P.move, mv, [null, now.tex, was.tex, null]);
-      pass(P.melt, fb2, [fb.tex, now.tex, was.tex, mv.tex], (u) => gl.uniform1f(u.mul, since < 3 + BLOOM ? 2 : 1));
-      [fb, fb2] = [fb2, fb];
+      const [shot, j] = lookup[want % tape.frames];
+      if (shot !== shotCam) { if (held && shotCam >= 0) { since = -1; cuts++; } shotCam = shot; }
+      since++;
+      if (frozen && (!held || since > 9)) {                       // break: one big movement from the frozen frame to now
+        frozen = false; find(cur, keep); apply(cur, keep, 1, 1);
+      } else if (held && since < 10 && cuts % 2 === 0) {          // hold still until then
+        if (!frozen) { frozen = true; copy(prev.tex, keep, [0, 0, 1, 1], 0); }
+        return;
+      } else if (held && since < 12 && cuts % 2) apply(cur, prev, 2, 0);      // glide: the last movement runs on
+      else { find(cur, prev); held ? apply(cur, prev, STRETCH, 0.6) : apply(cur, prev, 1, 1); }
+      if (TAPE && j > 2) {
+        pass(P.trace, fb2, [fb.tex, tcur.tex, tprev.tex], (u) => { gl.uniform1f(u.res, TAPE); gl.uniform1f(u.seed, want % 97); });
+        [fb, fb2] = [fb2, fb];
+      }
+    }
+    const find = (now, was) => pass(P.move, mv, [null, now.tex, was.tex, null]);      // where did each block go?
+    function apply(now, was, times, res) {                                            // push the melted picture that way
+      for (let i = 0; i < times; i++) {
+        pass(P.melt, fb2, [fb.tex, now.tex, was.tex, mv.tex], (u) => gl.uniform1f(u.res, i ? res : Math.min(1, res * 2)));
+        [fb, fb2] = [fb2, fb];
+      }
     }
     const api = {
       mirror: true, on, off, step,
-      press: (again) => { since = 3; if (!again && fresh >= 1) copy(cur.tex, fb, [0, 0, 1, 1], 0); },
+      press: (again) => { since = 99; shotCam = -1; cuts = 0; frozen = false; if (!again && fresh >= 1) copy(cur.tex, fb, [0, 0, 1, 1], 0); },
       draw: (now) => paint(now, [cur.tex, 0, 1], melting ? [fb.tex, 0, 1] : null),
       flip: () => on(facing === "user" ? "environment" : "user"),
     };
