@@ -973,3 +973,24 @@ html.snk-open { overflow: hidden; }
 }
 .snk-sc { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 .snk-sc iframe { width: 300px; height: 120px; border: 0; }
+
+/* ── Mosh booth: the way in, under the TV ── */
+.mosh-strip {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  max-width: 760px; min-height: 260px; margin: 0 auto 34px; padding: 26px 18px; text-align: center; text-decoration: none; overflow: hidden;
+  border: 1px solid #3a3438; background: #0c0507;
+}
+.mosh-strip::before {
+  content: ""; position: absolute; inset: 0; background: url("/img/mosh-strip.jpg") 50% 40% / cover; filter: brightness(0.62);
+  transition: transform 0.5s steps(6), filter 0.3s;
+}
+.mosh-strip::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(0,0,0,0.28) 0 1px, transparent 1px 3px), radial-gradient(closest-side, rgba(8,6,7,0.6), transparent); }
+.mosh-strip:hover::before { transform: scale(1.05); filter: brightness(0.85); }
+.mosh-strip > * { position: relative; z-index: 1; }
+.ms-title { font-family: var(--f-display); font-size: clamp(46px, 11vw, 76px); line-height: 0.95; color: var(--bone); text-shadow: 0 2px 16px #000; }
+.ms-text { font-family: var(--f-ui); font-size: 20px; line-height: 1.1; letter-spacing: 0.08em; color: var(--bone); text-shadow: 0 0 8px #000, 0 1px 0 #000; }
+@media (max-width: 760px) { .osd nav { gap: 12px; } }
+@media (max-width: 400px) { .osd nav { gap: 9px; font-size: 18px; letter-spacing: 0.03em; } }
+@media (max-width: 345px) { .osd nav { gap: 7px; font-size: 16px; letter-spacing: 0; } }
+@media (prefers-reduced-motion: reduce) { .mosh-strip::before { transition: none; } }
+@media (max-width: 760px) { .mosh-strip::before { background-size: auto 135%; background-position: 50% 45%; } }
