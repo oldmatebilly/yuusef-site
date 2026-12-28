@@ -49,3 +49,19 @@
 .m-song span { color: var(--dim); }
 .m-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .m-links .btn { font-size: 17px; }
+
+/* camera, record and playback */
+.stage [hidden] { display: none; }
+.m-tools { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; gap: 8px; }
+.m-tools .btn { font-size: 19px; min-height: 44px; padding: 4px 11px 3px; touch-action: manipulation; }
+.m-tools .btn:disabled { opacity: 0.35; }
+#m-rec { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+#m-rec i { width: 12px; height: 12px; border-radius: 50%; background: var(--blood-hi); }
+#m-rec.on i { border-radius: 0; }
+.m-count { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; font: 150px/1 var(--f-ui); color: var(--bone); text-shadow: 0 0 24px #000; }
+.m-msg { position: absolute; left: 10px; right: 10px; bottom: 66px; padding: 8px 10px 6px; pointer-events: none; text-align: center; font: 18px/1.15 var(--f-ui); letter-spacing: 0.04em; color: var(--bone); background: rgba(8, 6, 7, 0.82); border: 1px solid var(--line); }
+.m-take { position: absolute; inset: 0; display: flex; flex-direction: column; background: #080607; touch-action: manipulation; }
+.m-take video { flex: 1; min-height: 0; width: 100%; background: #080607; }
+.m-take-row { display: flex; gap: 8px; padding: 10px; }
+.m-take-row .btn { flex: 1; min-height: 44px; font-size: 19px; padding: 4px 6px 3px; white-space: nowrap; }
+.m-note { margin: 12px 0 0; font: 17px/1.2 var(--f-ui); color: var(--dim); text-align: center; }

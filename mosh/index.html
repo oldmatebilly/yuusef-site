@@ -25,7 +25,7 @@
 <link rel="preload" href="/assets/fonts/unifrakturmaguntia-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/fonts/vt323-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/site.css?v=20261121c">
-<link rel="stylesheet" href="/assets/mosh.css?v=20261228a">
+<link rel="stylesheet" href="/assets/mosh.css?v=20261228b">
 </head>
 <body class="mosh">
 <header class="osd mosh-head">
@@ -41,6 +41,20 @@
   <div class="stage" id="m-stage">
     <canvas id="m-view" width="720" height="1272" role="img" aria-label="Red-tinted footage of yuusef that melts while you hold it"></canvas>
     <div class="m-osd" aria-hidden="true"><span id="m-state">PLAY &#9654;</span><span id="m-tc">0:00</span></div>
+    <div class="m-count" id="m-count" aria-live="assertive" hidden></div>
+    <div class="m-msg" id="m-msg" role="status" hidden></div>
+    <div class="m-tools" id="m-tools" hidden>
+      <button type="button" class="btn" id="m-cam" aria-pressed="false">CAMERA</button>
+      <button type="button" class="btn" id="m-flip" hidden>FLIP</button>
+      <button type="button" class="btn" id="m-rec"><i></i><span id="m-rec-t">REC</span></button>
+    </div>
+    <div class="m-take" id="m-take" role="dialog" aria-label="Your recording" hidden>
+      <video id="m-clip" playsinline loop controls></video>
+      <div class="m-take-row">
+        <button type="button" class="btn btn-primary" id="m-save">SAVE VIDEO</button>
+        <button type="button" class="btn" id="m-again">RETAKE</button>
+      </div>
+    </div>
     <div class="m-card" id="m-card">
       <span class="m-title" aria-hidden="true">mosh booth</span>
       <button type="button" class="btn btn-primary" id="m-start" disabled>LOADING TAPE&hellip;</button>
@@ -50,6 +64,7 @@
 
   <button type="button" class="btn btn-primary m-hold" id="m-hold" disabled>HOLD TO MELT</button>
 
+  <p class="m-note" id="m-note">your camera and recordings stay on your device. nothing is uploaded.</p>
   <p class="m-song">don&rsquo;t wanna feel anymore <span>[prod. noise]</span></p>
   <div class="m-links">
     <a class="btn" href="https://open.spotify.com/track/6qBagEQnRZ9NmQxteUMms2" target="_blank" rel="noopener">SPOTIFY</a>
@@ -57,6 +72,6 @@
     <a class="btn" href="https://soundcloud.com/yuu_sef/dont-wanna-feel-anymore" target="_blank" rel="noopener">SOUNDCLOUD</a>
   </div>
 </main>
-<script src="/assets/mosh.js?v=20261228a"></script>
+<script src="/assets/mosh.js?v=20261228b"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 // A real datamosh, done live. tape.bin holds 8 short shots as compressed video (VP8): each shot is one full picture
 // followed by frames that only say what moved. Holding feeds the decoder the movement of a different shot and never
 // its full picture, so the image on screen gets dragged around by someone else's motion. Letting go shows the clean
-// tape again. Browsers without a video decoder get tape-lite.mp4 instead: clean on the left half, melted on the right.
+// tape again. With the camera on, the same idea runs on the graphics chip (see "the camera"). Browsers without a video decoder get tape-lite.mp4 instead: clean on the left half, melted on the right.
 (function mosh() {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -82,9 +82,11 @@
 
   // ── state ──
   let tape = null, lookup = [], held = false, live = false, player = null;
-  let ac = null, src = null, lp = null, gain = null, songBuf = null, t0 = 0, muted = false, startedAt = performance.now();
+  let cam = null, rec = null, reviewing = false;      // camera on, recording, looking at a finished recording
+  const tapeHeld = () => held && !cam;
+  let ac = null, songOut = null, songIn = null, src = null, lp = null, gain = null, songBuf = null, t0 = 0, muted = false, startedAt = performance.now();
   const pos = () => {      // seconds since the tape started; the song is the clock once it plays
-    if (live && src) return Math.max(0, ac.currentTime - t0 - (ac.outputLatency || ac.baseLatency || 0));
+    if (live && src) return Math.max(0, ac.currentTime - t0 - (rec ? 0 : ac.outputLatency || ac.baseLatency || 0));
     return (performance.now() - startedAt) / 1000;
   };
 
@@ -108,6 +110,7 @@
     const feed = (d, k, j, ts) => d.decode(new EncodedVideoChunk({ type: j ? "delta" : "key", timestamp: ts, data: shots[k][j] }));
     const run = (d, k, to) => { for (let j = 0; j <= to; j++) feed(d, k, j, ++stamp); };   // rebuild a shot from its full picture
 
+    this.tex = texClean; this.part = 1;
     this.init = async () => {
       for (const hw of ["prefer-software", "no-preference"]) {
         const c = { codec: "vp8", codedWidth: tape.w, codedHeight: tape.h, hardwareAcceleration: hw, optimizeForLatency: true };
@@ -136,7 +139,7 @@
       if (at < 0 || want - at > 20 || want < at) {     // first frame, or the page was asleep: jump there
         const [k, j] = lookup[want % tape.frames];
         run(clean, k, j); at = want;
-        if (!held) synced = false;
+        if (!tapeHeld()) synced = false;
         return;
       }
       // a device that can't keep up gets the ready-made version
@@ -146,13 +149,13 @@
         at++;
         const [k, j] = lookup[at % tape.frames];
         feed(clean, k, j, ++stamp);
-        if (held) {
+        if (tapeHeld()) {
           if (j === 0) { dk = (k + 1) % shots.length; dj = 1; }    // new smear lands on the beat
           push();
         } else if (j === 0 || synced) { feed(melt, k, j, ++stamp); synced = true; }
       }
     };
-    this.draw = (now) => paint(held && meltShown >= 0 ? texMelt : texClean, 0, 1, now);
+    this.draw = (now) => paint(tapeHeld() && meltShown >= 0 ? texMelt : texClean, 0, 1, now);
     this.close = () => { dead = true; for (const d of [clean, melt]) try { if (d && d.state !== "closed") d.close(); } catch (e) { /* already closed */ } };
   }
 
@@ -162,6 +165,7 @@
     vid.muted = vid.loop = vid.playsInline = true; vid.setAttribute("muted", ""); vid.setAttribute("playsinline", "");
     vid.preload = "auto"; vid.src = MEDIA + "tape-lite.mp4";
     let nudged = 0;
+    this.tex = texClean; this.part = 0.5;
     this.init = () => new Promise((ok, no) => {
       vid.addEventListener("loadeddata", ok, { once: true }); vid.addEventListener("error", no, { once: true });
       vid.load(); vid.play().catch(() => {});
@@ -173,7 +177,8 @@
       let d = Math.abs(vid.currentTime - p); d = Math.min(d, tape.loop - d);
       if (d > 0.12 && !vid.seeking && now - nudged > 1500) { vid.currentTime = p; nudged = now; }
     };
-    this.draw = (now) => { if (vid.readyState >= 2) upload(texClean, vid); paint(texClean, held ? 0.5 : 0, 0.5, now); };
+    this.pull = () => { if (vid.readyState >= 2) upload(texClean, vid); };
+    this.draw = (now) => { this.pull(); paint(texClean, held ? 0.5 : 0, 0.5, now); };
     this.close = () => vid.pause();
   }
   const calmIdle = () => calm && !live;
@@ -185,10 +190,251 @@
     catch (e) { fail("THE TAPE WON'T LOAD. TRY REFRESHING."); throw e; }
   }
 
+  // ── the camera ──
+  // Works like a video codec does, on the graphics chip: split the picture into 16 px blocks, find how far each block
+  // moved since the last frame, and store only that movement plus what's left over. Holding applies those movements to a
+  // frozen picture of you. Right after a press and after each cut the movement comes from the tape instead, so yuusef's
+  // footage pushes through your face on the beat.
+  const camera = (() => {
+    const W = 480, H = 848, BW = 30, BH = 53;
+    let ready = false, P = {}, cur, prev, tcur, tprev, mv, fb, fb2;
+    let stream = null, vid = null, facing = "user", seen = -1, since = 0, fresh = 0, asking = 0;
+    const VS2 = "attribute vec2 a; varying vec2 v; void main(){ v = a * .5 + .5; gl_Position = vec4(a, 0., 1.); }";
+    const HEAD = "precision highp float; varying vec2 v; uniform sampler2D t, c, p, m; uniform vec4 crop; uniform float grade, mul; const vec2 S = vec2(480., 848.);";
+    const COPY = HEAD + `void main(){
+      vec3 q = texture2D(t, crop.xy + v * crop.zw).rgb;
+      float l = mix(q.r, dot(q, vec3(.299, .587, .114)), grade);
+      l = mix(l, clamp((pow(l, .92) - .5) * 1.22 + .47, 0., 1.), grade);
+      gl_FragColor = vec4(vec3(l), 1.); }`;
+    const MOVE = HEAD + `
+      float sad(vec2 o, vec2 d){ float e = 0.;
+        for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
+          vec2 q = o + (vec2(float(x), float(y)) - 1.5) * 6.;
+          e += abs(texture2D(c, q / S).r - texture2D(p, (q - d) / S).r); }
+        return e / 16.; }
+      void main(){
+        vec2 o = floor(gl_FragCoord.xy) * 16. + 8., best = vec2(0.); float e = sad(o, best) * .85 - .004, st = 16.;
+        for (int i = 0; i < 5; i++) { vec2 mid = best;
+          for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+            vec2 d = mid + vec2(float(x), float(y)) * st;
+            if (abs(d.x) < 31. && abs(d.y) < 31.) { float n = sad(o, d); if (n < e) { e = n; best = d; } } }
+          st *= .5; }
+        gl_FragColor = vec4(best / 64. + .5, clamp(sad(o, best) * 2., 0., 1.), 1.); }`;
+    const MELT = HEAD + `
+      void main(){
+        vec4 k = texture2D(m, (floor(v * S / 16.) + .5) / vec2(30., 53.));
+        vec2 d = floor((k.xy - .5) * 64. + .5) / S; float err = k.z * .5;
+        float now = texture2D(c, v).r, was = texture2D(p, v - d).r;
+        float l = texture2D(t, clamp(v - d * mul, vec2(.002), vec2(.998))).r;
+        if (err > .20) l = now; else if (err > .022) l += (now - was) * .75;
+        gl_FragColor = vec4(vec3(clamp(l, 0., 1.)), 1.); }`;
+    const program = (fs) => {
+      const q = gl.createProgram();
+      for (const [type, code] of [[gl.VERTEX_SHADER, VS2], [gl.FRAGMENT_SHADER, fs]]) {
+        const sh = gl.createShader(type); gl.shaderSource(sh, code); gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+        gl.attachShader(q, sh);
+      }
+      gl.bindAttribLocation(q, 0, "a"); gl.linkProgram(q);
+      if (!gl.getProgramParameter(q, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(q));
+      const u = {}; gl.useProgram(q);
+      ["t", "c", "p", "m"].forEach((n, i) => gl.uniform1i(gl.getUniformLocation(q, n), i));
+      for (const n of ["crop", "grade", "mul"]) u[n] = gl.getUniformLocation(q, n);
+      return { q, u };
+    };
+    const target = (w, h) => {
+      const tex = texture(), f = gl.createFramebuffer();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return { tex, f, w, h };
+    };
+    function setup() {
+      if (ready) return;
+      P = { copy: program(COPY), move: program(MOVE), melt: program(MELT) };
+      [cur, prev, tcur, tprev, fb, fb2] = Array.from({ length: 6 }, () => target(W, H)); mv = target(BW, BH);
+      gl.useProgram(prog); ready = true;
+    }
+    function pass(pr, to, texs, set) {
+      gl.useProgram(pr.q); gl.bindFramebuffer(gl.FRAMEBUFFER, to.f); gl.viewport(0, 0, to.w, to.h);
+      texs.forEach((x, i) => { if (x) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x); } });
+      if (set) set(pr.u);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.activeTexture(gl.TEXTURE0); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.useProgram(prog);
+    }
+    const copy = (from, to, crop, grade) => pass(P.copy, to, [from], (u) => { gl.uniform4f(u.crop, ...crop); gl.uniform1f(u.grade, grade); });
+    const texCam = texture();
+
+    async function on(side) {
+      const ask = ++asking;
+      setup();
+      if (stream) stream.getTracks().forEach((k) => k.stop());
+      const got = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: side, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+      if (ask !== asking) { got.getTracks().forEach((k) => k.stop()); return; }
+      stream = got;
+      if (!vid) { vid = document.createElement("video"); vid.muted = vid.playsInline = true; vid.setAttribute("playsinline", ""); vid.setAttribute("muted", ""); }
+      vid.srcObject = stream; await vid.play();
+      const real = stream.getVideoTracks()[0].getSettings().facingMode;
+      facing = side; seen = -1; fresh = 0; api.mirror = (real || side) !== "environment";
+      stream.getVideoTracks()[0].addEventListener("ended", () => { if (cam && stream === got) setCam(false); });
+    }
+    function off() { asking++; if (stream) stream.getTracks().forEach((k) => k.stop()); stream = null; if (vid) vid.srcObject = null; }
+
+    function step(want) {
+      if (want === seen || !vid || vid.readyState < 2) return;
+      seen = want;
+      [cur, prev] = [prev, cur]; [tcur, tprev] = [tprev, tcur];
+      upload(texCam, vid);
+      // fill the tall frame from whatever shape the camera gives
+      const a = vid.videoWidth / vid.videoHeight, b = W / H, w = a > b ? b / a : 1, h = a > b ? 1 : a / b;
+      copy(texCam, cur, api.mirror ? [0.5 + w / 2, 0.5 - h / 2, -w, h] : [0.5 - w / 2, 0.5 - h / 2, w, h], 1);
+      if (player.pull) player.pull();
+      copy(player.tex, tcur, [0, 0, player.part, 1], 0);
+      if (++fresh < 3) { copy(cur.tex, fb, [0, 0, 1, 1], 0); return; }      // nothing to compare with yet
+      if (!held) return;
+      const j = lookup[want % tape.frames][1];
+      since = j === 0 ? 0 : since + 1;
+      if (j < 3 && since < 3) return;                                        // the cut itself has no movement
+      const tapeTurn = since < 14 && since % 3 !== 2;
+      const [now, was] = tapeTurn ? [tcur, tprev] : [cur, prev];
+      pass(P.move, mv, [null, now.tex, was.tex, null]);
+      pass(P.melt, fb2, [fb.tex, now.tex, was.tex, mv.tex], (u) => gl.uniform1f(u.mul, since < 3 + BLOOM ? 2 : 1));
+      [fb, fb2] = [fb2, fb];
+    }
+    const api = {
+      mirror: true, on, off, step,
+      press: () => { since = 3; if (fresh >= 1) copy(cur.tex, fb, [0, 0, 1, 1], 0); },
+      draw: (now) => paint(held ? fb.tex : cur.tex, 0, 1, now),
+      flip: () => on(facing === "user" ? "environment" : "user"),
+    };
+    return api;
+  })();
+
+  const camBtn = $("m-cam"), flipBtn = $("m-flip"), msgEl = $("m-msg");
+  let msgTimer = 0;
+  function say(text, ms) { msgEl.textContent = text; msgEl.hidden = !text; clearTimeout(msgTimer); if (text) msgTimer = setTimeout(() => { msgEl.hidden = true; }, ms || 5000); }
+  const INAPP = /musical_ly|Bytedance|TikTok|Instagram|FBAN|FBAV|Snapchat/i.test(navigator.userAgent);
+  const OUTSIDE = "OPEN THIS PAGE IN SAFARI OR CHROME";
+  const camError = (e) => say(
+    e && e.name === "NotAllowedError" ? (INAPP ? "THIS APP BLOCKS THE CAMERA. " + OUTSIDE : "CAMERA IS BLOCKED. ALLOW IT IN YOUR BROWSER SETTINGS")
+    : e && e.name === "NotFoundError" ? "NO CAMERA FOUND"
+    : INAPP ? OUTSIDE + " TO USE THE CAMERA" : "THE CAMERA WON'T START. IS ANOTHER APP USING IT?", 7000);
+  async function setCam(want) {
+    release();
+    if (!want) { cam = null; camera.off(); }
+    else {
+      camBtn.disabled = true;
+      try { await camera.on("user"); release(); cam = camera; say("HOLD TO MELT YOURSELF"); if (ac && !reviewing) ac.resume(); }
+      catch (e) { camera.off(); camError(e); }
+      camBtn.disabled = false;
+    }
+    camBtn.setAttribute("aria-pressed", !!cam); camBtn.textContent = cam ? "CAMERA OFF" : "CAMERA";
+    flipBtn.hidden = true;
+    if (cam) try {      // only offer FLIP when there is a second camera
+      const n = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput").length;
+      flipBtn.hidden = !cam || n < 2 || !matchMedia("(pointer: coarse)").matches;
+    } catch (e) { /* leave it hidden */ }
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) camBtn.hidden = true;
+  camBtn.addEventListener("click", () => setCam(!cam));
+  flipBtn.addEventListener("click", async () => {
+    release(); flipBtn.disabled = true;
+    try { await camera.flip(); } catch (e) { await setCam(false); camError(e); }
+    flipBtn.disabled = false;
+  });
+
+  // ── recording: one pass of the song, from the top ──
+  const recBtn = $("m-rec"), recT = $("m-rec-t"), countEl = $("m-count"), takeEl = $("m-take"), clip = $("m-clip"),
+        saveBtn = $("m-save"), againBtn = $("m-again");
+  const film = document.createElement("canvas"); film.width = 720; film.height = 1280;
+  const fx = film.getContext("2d");
+  const TYPES = ["video/mp4;codecs=avc1.42E01F,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
+  const TYPE = window.MediaRecorder && film.captureStream && MediaRecorder.isTypeSupported ? TYPES.find((x) => MediaRecorder.isTypeSupported(x)) : null;
+  if (!TYPE) recBtn.hidden = true;
+  let counting = 0, file = null, clipUrl = "";
+
+  function drawFilm() {      // the picture plus the credit, clear of the TikTok and Instagram buttons
+    fx.drawImage(view, 0, 0, 720, 1280);
+    fx.textAlign = "left"; fx.textBaseline = "alphabetic"; fx.shadowColor = "#000"; fx.shadowBlur = 10;
+    fx.fillStyle = "#ece5d6"; fx.font = "46px VT323, monospace"; fx.fillText("yuusef.com", 48, 940);
+    fx.font = "30px VT323, monospace"; fx.fillStyle = "rgba(236,229,214,.8)"; fx.fillText("don't wanna feel anymore", 48, 976);
+    fx.shadowBlur = 0;
+  }
+  function playFromTop() {
+    if (!ac || !songIn) { startedAt = performance.now(); return; }
+    if (src) { try { src.stop(); } catch (e) { /* not started */ } src.disconnect(); }
+    src = ac.createBufferSource(); src.buffer = songIn; src.loop = true;
+    src.loopStart = SONG_PAD; src.loopEnd = SONG_PAD + tape.loop;
+    src.connect(lp); t0 = ac.currentTime + 0.06; src.start(t0, SONG_PAD);
+  }
+  function recUi() {
+    const busy = !!(rec || counting);
+    recBtn.classList.toggle("on", busy); if (!busy) recT.textContent = "REC";
+    camBtn.disabled = flipBtn.disabled = busy;
+  }
+  function countIn() {
+    let n = 3;
+    release(); recT.textContent = "CANCEL"; countEl.hidden = false; countEl.textContent = n;
+    counting = setInterval(() => {
+      if (--n) { countEl.textContent = n; return; }
+      stopCount(); roll();
+    }, 800);
+    recUi();
+  }
+  function stopCount() { clearInterval(counting); counting = 0; countEl.hidden = true; recUi(); }
+  function roll() {
+    release();
+    let s = null;
+    try {
+      s = film.captureStream(30);
+      if (songOut) s.addTrack(songOut.stream.getAudioTracks()[0]);
+      const m = new MediaRecorder(s, { mimeType: TYPE, videoBitsPerSecond: 8e6, audioBitsPerSecond: 192e3 }), bits = [];
+      m.ondataavailable = (e) => { if (e.data && e.data.size) bits.push(e.data); };
+      m.onerror = () => stopRec();
+      m.onstop = () => {
+        s.getVideoTracks().forEach((k) => k.stop());
+        if (!bits.length) { say("THAT DIDN'T RECORD. TRY AGAIN"); return; }
+        const mp4 = /mp4/.test(m.mimeType || TYPE), type = mp4 ? "video/mp4" : "video/webm";
+        file = new File(bits, "yuusef-mosh." + (mp4 ? "mp4" : "webm"), { type });
+        review();
+      };
+      playFromTop(); rec = { m, from: performance.now() };
+      drawFilm(); m.start(1000); holdBtn.focus({ preventScroll: true });   // so the space bar melts instead of stopping
+    } catch (e) { rec = null; if (s) s.getVideoTracks().forEach((k) => k.stop()); say("THIS BROWSER CAN'T RECORD. " + OUTSIDE); }
+    recUi();
+  }
+  function stopRec() {
+    if (!rec) return;
+    const { m } = rec; rec = null; release(); recUi();
+    if (m.state !== "inactive") m.stop();
+  }
+  function review() {
+    reviewing = true; release(); if (ac) ac.suspend();
+    if (clipUrl) URL.revokeObjectURL(clipUrl);
+    clipUrl = URL.createObjectURL(file); clip.src = clipUrl; takeEl.hidden = false; holdBtn.disabled = true;
+    clip.play().catch(() => {});
+    if (INAPP) $("m-note").textContent = "can't save here? open this page in safari or chrome and record there.";
+    saveBtn.focus({ preventScroll: true });
+  }
+  recBtn.addEventListener("click", () => { if (counting) stopCount(); else if (rec) stopRec(); else countIn(); });
+  againBtn.addEventListener("click", () => {
+    clip.pause(); clip.removeAttribute("src"); clip.load(); URL.revokeObjectURL(clipUrl); clipUrl = ""; file = null;
+    takeEl.hidden = true; holdBtn.disabled = false; reviewing = false; if (ac) ac.resume();
+  });
+  saveBtn.addEventListener("click", async () => {
+    // phones: the share sheet has "Save Video" plus TikTok and Instagram. computers: a normal download
+    if (matchMedia("(pointer: coarse)").matches && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; }
+    }
+    const a = document.createElement("a"); a.href = clipUrl; a.download = file.name; document.body.append(a); a.click(); a.remove();
+  });
+  addEventListener("pagehide", () => camera.off());
+
   // ── the hold ──
   function press() {
-    if (held || !player) return;
-    held = true; player.press();
+    if (held || !player || reviewing) return;
+    held = true; cam ? cam.press() : player.press();
     if (live) {
       stage.classList.add("held"); holdBtn.classList.add("on");
       stateEl.textContent = "TRACKING LOST"; holdBtn.textContent = "LET GO TO SNAP BACK";
@@ -204,12 +450,12 @@
   }
   for (const el of [stage, holdBtn]) {
     el.addEventListener("pointerdown", (e) => {
-      if (!live || e.button) return;
+      if (!live || e.button || (el === stage && e.target.closest("button, .m-take"))) return;
       try { el.setPointerCapture(e.pointerId); } catch (err) { /* old browser */ }
       press();
     });
     for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) el.addEventListener(n, () => { if (live) release(); });
-    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    el.addEventListener("contextmenu", (e) => { if (!e.target.closest(".m-take")) e.preventDefault(); });
   }
   const isKey = (e) => e.code === "Space" || (e.code === "Enter" && document.activeElement === holdBtn);
   const elsewhere = (e) => e.target.closest && e.target.closest("a, button") && e.target !== holdBtn;
@@ -218,7 +464,8 @@
   addEventListener("blur", () => { if (live) release(); });
   document.addEventListener("visibilitychange", () => {
     if (live) release();
-    if (ac) document.hidden ? ac.suspend() : ac.resume();
+    if (document.hidden) { if (counting) stopCount(); stopRec(); }
+    if (ac) document.hidden || reviewing ? ac.suspend() : ac.resume();
   });
 
   // ── start: the tap that unlocks the sound ──
@@ -235,14 +482,15 @@
       if (ac.state !== "running") throw new Error("sound blocked");
       lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = OPEN; lp.Q.value = 0.5;
       gain = ac.createGain(); gain.gain.value = 0.8;
-      src = ac.createBufferSource(); src.buffer = buf; src.loop = true;
-      src.loopStart = SONG_PAD; src.loopEnd = SONG_PAD + tape.loop;
-      src.connect(lp).connect(gain).connect(ac.destination);
-      t0 = ac.currentTime + 0.06; src.start(t0, SONG_PAD);
+      lp.connect(gain).connect(ac.destination);
+      if (ac.createMediaStreamDestination) {      // recordings get the song straight, even with SOUND OFF
+        const g = ac.createGain(); g.gain.value = 0.9; songOut = ac.createMediaStreamDestination(); lp.connect(g).connect(songOut);
+      }
+      songIn = buf; playFromTop();
       soundBtn.hidden = false;
-    } catch (e) { src = lp = gain = null; startedAt = performance.now(); }   // no sound? the picture still works
+    } catch (e) { src = lp = gain = songIn = songOut = null; startedAt = performance.now(); }   // no sound? the picture still works
     if (held) release();
-    live = true; card.hidden = true; holdBtn.disabled = false; stage.classList.add("live");
+    live = true; card.hidden = true; $("m-tools").hidden = false; holdBtn.disabled = false; stage.classList.add("live");
     holdBtn.focus({ preventScroll: true });
   });
   soundBtn.addEventListener("click", () => {
@@ -253,12 +501,18 @@
   // ── every screen refresh ──
   function tick(now) {
     requestAnimationFrame(tick);
-    if (!player || document.hidden) return;
-    const p = calmIdle() ? 2 : pos();
-    player.step(Math.floor((p / tape.loop) * tape.frames));
+    if (!player || document.hidden || reviewing) return;
+    const p = calmIdle() ? 2 : pos(), want = Math.floor((p / tape.loop) * tape.frames);
+    player.step(want);
+    if (cam) cam.step(want);
     // before the tap, the tape melts by itself: about 2.6 s melted, 1.7 s clean
     if (!live && !calm) { const m = p % 4.3 > 1.2 && p % 4.3 < 3.8; if (m !== held) m ? press() : release(); }
-    player.draw(now);
+    (cam || player).draw(now);
+    if (rec) {
+      drawFilm();
+      const t = (now - rec.from) / 1000; recT.textContent = "STOP 0:" + String(Math.max(0, Math.ceil(tape.loop - t))).padStart(2, "0");
+      if (t >= tape.loop) stopRec();
+    }
     const s = Math.floor(p % tape.loop); tcEl.textContent = "0:" + String(s).padStart(2, "0");
   }
 
