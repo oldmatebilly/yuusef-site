@@ -452,6 +452,8 @@
   let msgTimer = 0;
   function say(text, ms) { msgEl.textContent = text; msgEl.hidden = !text; clearTimeout(msgTimer); if (text) msgTimer = setTimeout(() => { msgEl.hidden = true; }, ms || 5000); }
   const INAPP = /musical_ly|Bytedance|TikTok|Instagram|FBAN|FBAV|Snapchat/i.test(navigator.userAgent);
+  // apps that show pages inside themselves usually can't save files at all
+  const BOXED = INAPP || /; wv\)/.test(navigator.userAgent) || (/iPhone|iPad|iPod/.test(navigator.userAgent) && !/Safari\//.test(navigator.userAgent));
   const OUTSIDE = "OPEN THIS PAGE IN SAFARI OR CHROME";
   const camError = (e) => say(
     e && e.name === "NotAllowedError" ? (INAPP ? "THIS APP BLOCKS THE CAMERA. " + OUTSIDE : "CAMERA IS BLOCKED. ALLOW IT IN YOUR BROWSER SETTINGS")
@@ -483,7 +485,7 @@
 
   // ── recording: one pass of the song, from the top ──
   const recBtn = $("m-rec"), recT = $("m-rec-t"), countEl = $("m-count"), takeEl = $("m-take"), clip = $("m-clip"),
-        saveBtn = $("m-save"), againBtn = $("m-again");
+        saveBtn = $("m-save"), shareBtn = $("m-share"), againBtn = $("m-again"), takeMsg = $("m-take-msg");
   const film = document.createElement("canvas"); film.width = 720; film.height = 1280;
   const pen = film.getContext("2d");
   const TYPES = ["video/mp4;codecs=avc1.42E01F,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
@@ -491,13 +493,7 @@
   if (!TYPE) recBtn.hidden = true;
   let counting = 0, file = null, clipUrl = "";
 
-  function drawFilm() {      // the picture plus the credit, clear of the TikTok and Instagram buttons
-    pen.drawImage(view, 0, 0, 720, 1280);
-    pen.textAlign = "left"; pen.textBaseline = "alphabetic"; pen.shadowColor = "#000"; pen.shadowBlur = 10;
-    pen.fillStyle = "#ece5d6"; pen.font = "46px VT323, monospace"; pen.fillText("yuusef.com", 48, 940);
-    pen.font = "30px VT323, monospace"; pen.fillStyle = "rgba(236,229,214,.8)"; pen.fillText("don't wanna feel anymore", 48, 976);
-    pen.shadowBlur = 0;
-  }
+  const drawFilm = () => pen.drawImage(view, 0, 0, 720, 1280);      // just the picture: no text in saved videos
   function playFromTop() {
     if (!ac || !songIn) { startedAt = performance.now(); return; }
     if (src) { try { src.stop(); } catch (e) { /* not started */ } src.disconnect(); }
@@ -511,6 +507,7 @@
     camBtn.disabled = flipBtn.disabled = busy;
   }
   function countIn() {
+    if (BOXED) say("THIS APP MAY NOT SAVE VIDEOS. " + OUTSIDE, 8000);
     let n = 3;
     snap(); recT.textContent = "CANCEL"; countEl.hidden = false; countEl.textContent = n;
     counting = setInterval(() => {
@@ -533,7 +530,7 @@
         s.getVideoTracks().forEach((k) => k.stop());
         if (!bits.length) { say("THAT DIDN'T RECORD. TRY AGAIN"); return; }
         const mp4 = /mp4/.test(m.mimeType || TYPE), type = mp4 ? "video/mp4" : "video/webm";
-        file = new File(bits, "yuusef-mosh." + (mp4 ? "mp4" : "webm"), { type });
+        file = new File(bits, "yuusef-mosh-" + new Date().toTimeString().slice(0, 8).replace(/:/g, "") + "." + (mp4 ? "mp4" : "webm"), { type });
         review();
       };
       playFromTop(); rec = { m, from: performance.now() };
@@ -548,24 +545,40 @@
   }
   function review() {
     reviewing = true; snap(); if (ac) ac.suspend();
-    if (clipUrl) URL.revokeObjectURL(clipUrl);
     clipUrl = URL.createObjectURL(file); clip.src = clipUrl; takeEl.hidden = false; holdBtn.disabled = true;
     clip.play().catch(() => {});
-    if (INAPP) $("m-note").textContent = "can't save here? open this page in safari or chrome and record there.";
+    shareBtn.hidden = IOS || !canShare(); tell("");
     saveBtn.focus({ preventScroll: true });
   }
   recBtn.addEventListener("click", () => { if (counting) stopCount(); else if (rec) stopRec(); else countIn(); });
   againBtn.addEventListener("click", () => {
-    clip.pause(); clip.removeAttribute("src"); clip.load(); URL.revokeObjectURL(clipUrl); clipUrl = ""; file = null;
+    clip.pause(); clip.removeAttribute("src"); clip.load();
+    const old = clipUrl; setTimeout(() => URL.revokeObjectURL(old), 60000); clipUrl = "";      // a download may still be reading it file = null;
     takeEl.hidden = true; holdBtn.disabled = false; reviewing = false; if (ac) ac.resume();
   });
-  saveBtn.addEventListener("click", async () => {
-    // phones: the share sheet has "Save Video" plus TikTok and Instagram. computers: a normal download
-    if (matchMedia("(pointer: coarse)").matches && navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; }
+  // iPhone: only the share sheet can put a video in Photos ("Save Video"). Everywhere else: a normal download, because
+  // Android's share sheet has nowhere to save to. Android and computers that can share get a separate SHARE button.
+  const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const ANDROID = /Android/i.test(navigator.userAgent);
+  const canShare = () => { try { return !!(file && navigator.canShare && navigator.share && navigator.canShare({ files: [file] })); } catch (e) { return false; } };
+  const tell = (text) => { takeMsg.textContent = text; takeMsg.hidden = !text; };
+  async function share(saving) {
+    try { await navigator.share({ files: [file] }); tell(""); return true; }
+    catch (e) {
+      if (e.name !== "AbortError") return false;
+      tell(saving ? "NOT SAVED YET. TAP SAVE, THEN \u201CSAVE VIDEO\u201D" : ""); return true;
     }
+  }
+  function download() {
     const a = document.createElement("a"); a.href = clipUrl; a.download = file.name; document.body.append(a); a.click(); a.remove();
+    tell(BOXED ? "NOTHING SAVED? " + OUTSIDE : ANDROID ? "CHECK YOUR GALLERY OR DOWNLOADS" : IOS ? "CHECK THE FILES APP, UNDER DOWNLOADS" : "CHECK YOUR DOWNLOADS");
+  }
+  saveBtn.addEventListener("click", async () => {
+    if (!file) return;
+    if (IOS && canShare() && await share(true)) return;
+    download();
   });
+  shareBtn.addEventListener("click", async () => { if (file && !(await share(false))) tell("SHARING DIDN'T WORK. TAP SAVE INSTEAD"); });
   addEventListener("pagehide", () => camera.off());
 
   // ── the hold ──

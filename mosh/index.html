@@ -25,7 +25,7 @@
 <link rel="preload" href="/assets/fonts/unifrakturmaguntia-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/fonts/vt323-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/site.css?v=20261121c">
-<link rel="stylesheet" href="/assets/mosh.css?v=20261228k">
+<link rel="stylesheet" href="/assets/mosh.css?v=20261228l">
 </head>
 <body class="mosh">
 <header class="osd mosh-head">
@@ -50,8 +50,10 @@
     </div>
     <div class="m-take" id="m-take" role="dialog" aria-label="Your recording" hidden>
       <video id="m-clip" playsinline loop controls></video>
+      <p class="m-take-msg" id="m-take-msg" role="status" hidden></p>
       <div class="m-take-row">
         <button type="button" class="btn btn-primary" id="m-save">SAVE VIDEO</button>
+        <button type="button" class="btn" id="m-share" hidden>SHARE</button>
         <button type="button" class="btn" id="m-again">RETAKE</button>
       </div>
     </div>
@@ -72,6 +74,6 @@
     <a class="btn" href="https://soundcloud.com/yuu_sef/dont-wanna-feel-anymore" target="_blank" rel="noopener">SOUNDCLOUD</a>
   </div>
 </main>
-<script src="/assets/mosh.js?v=20261228k"></script>
+<script src="/assets/mosh.js?v=20261228l"></script>
 </body>
 </html>
