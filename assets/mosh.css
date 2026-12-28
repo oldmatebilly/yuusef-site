@@ -67,3 +67,6 @@
 .m-take-row #m-save { flex: 1 0 100%; }
 .m-take-row .btn { flex: 1 0 40%; min-height: 44px; font-size: 19px; padding: 4px 6px 3px; white-space: nowrap; }
 .m-note { margin: 12px 0 0; font: 17px/1.2 var(--f-ui); color: var(--dim); text-align: center; }
+
+/* the way in: covers the page, then melts off it (assets/mosh-intro.js) */
+.mosh-in { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 100; background: transparent; cursor: pointer; }
