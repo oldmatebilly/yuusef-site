@@ -253,7 +253,7 @@
     const COPY = HEAD + `void main(){
       vec3 q = texture2D(t, crop.xy + v * crop.zw).rgb;
       float l = mix(q.r, dot(q, vec3(.299, .587, .114)), grade);
-      l = mix(l, clamp((pow(l, .92) - .5) * 1.22 + .47, 0., 1.), grade);
+      l = mix(l, clamp((pow(l, .95) - .5) * 1.10 + .47, 0., 1.), grade);
       l = 1. - (1. - l) * (1. - texture2D(c, v).r * res);
       gl_FragColor = vec4(vec3(l), 1.); }`;
     const MOVE = HEAD + `
@@ -340,7 +340,7 @@
         const cfg = { codec: name, width: W, height: H, bitrate: 2.5e6, framerate: 30, latencyMode: "realtime" };
         try { if (!(await VideoEncoder.isConfigSupported(cfg)).supported) continue; } catch (e) { continue; }
         const me = { ok: false, shown: false, last: null, fresh: true, late: 0, stamp: 0 };
-        const bad = () => { if (codec === me) { noCodec = true; stopCodec(); } };
+        const bad = (e) => { console.warn("camera codec stopped:", name, e && e.message); if (codec === me) { noCodec = true; stopCodec(); } };
         try {
           me.dec = new VideoDecoder({ error: bad, output: (f) => { try { if (codec === me) { upload(raw, f); me.shown = true; } } finally { f.close(); } } });
           me.enc = new VideoEncoder({ error: bad, output: (chunk, info) => {
@@ -356,7 +356,7 @@
               if (mode === "glide" && me.last) { me.dec.decode(me.last); return; }
               if (!key) me.last = chunk;
               for (let i = key ? 1 : times; i > 0; i--) me.dec.decode(chunk);
-            } catch (e) { bad(); }
+            } catch (e) { bad(e); }
           } });
           me.enc.configure(cfg); codec = me; document.documentElement.dataset.cam = name; return;
         } catch (e) { for (const d of [me.enc, me.dec]) try { if (d) d.close(); } catch (e2) { /* never opened */ } }
@@ -372,7 +372,7 @@
       sctx.setTransform(w < 0 ? -1 : 1, 0, 0, 1, w < 0 ? W : 0, 0);
       sctx.drawImage(vid, (w < 0 ? x + w : x) * vw, y * vh, Math.abs(w) * vw, h * vh, 0, 0, W, H);
       codec.late = codec.enc.encodeQueueSize > 6 || codec.dec.decodeQueueSize > 30 ? codec.late + 1 : 0;
-      if (codec.late > 60) { noCodec = true; stopCodec(); return; }
+      if (codec.late > 60) { console.warn("camera codec too slow"); noCodec = true; stopCodec(); return; }
       if (codec.enc.encodeQueueSize > 6) return;
       const f = new VideoFrame(small, { timestamp: codec.stamp += 33333 });
       codec.enc.encode(f, { keyFrame: wantKey }); wantKey = false; f.close();
@@ -415,6 +415,7 @@
         compress(crop);
         if (codec && codec.shown) copy(raw, out, [0, 0, 1, 1], 1, melting ? tcur.tex : null);
         if (codec) return;
+        copy(out.tex, fb, [0, 0, 1, 1], 0); frozen = false;      // carry on from the same picture in the backup
       }
       if (!melting) return;
       if (frozen && mode !== "freeze") { frozen = false; find(cur, keep); apply(cur, keep, 1); }      // one big movement, from the frozen frame to now
