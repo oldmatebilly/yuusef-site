@@ -982,10 +982,10 @@ html.snk-open { overflow: hidden; }
 }
 .mosh-strip::before {
   content: ""; position: absolute; inset: 0; background: url("/img/mosh-strip.jpg") 50% 40% / cover; filter: brightness(0.62);
-  transition: transform 0.5s steps(6), filter 0.3s;
+  transition: filter 0.3s;
 }
 .mosh-strip::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(0,0,0,0.28) 0 1px, transparent 1px 3px), radial-gradient(closest-side, rgba(8,6,7,0.6), transparent); }
-.mosh-strip:hover::before { transform: scale(1.05); filter: brightness(0.85); }
+.mosh-strip:hover::before { filter: brightness(0.85); }
 .mosh-strip > * { position: relative; z-index: 1; }
 .ms-title { font-family: var(--f-display); font-size: clamp(46px, 11vw, 76px); line-height: 0.95; color: var(--bone); text-shadow: 0 2px 16px #000; }
 .ms-text { font-family: var(--f-ui); font-size: 20px; line-height: 1.1; letter-spacing: 0.08em; color: var(--bone); text-shadow: 0 0 8px #000, 0 1px 0 #000; }
@@ -998,3 +998,17 @@ html.snk-open { overflow: hidden; }
 @media (min-width: 761px) and (max-width: 960px) { .osd nav { gap: 10px; font-size: 17px; letter-spacing: 0.02em; } }
 @media (prefers-reduced-motion: reduce) { .mosh-strip::before { transition: none; } }
 @media (max-width: 760px) { .mosh-strip::before { background-size: auto 168%; background-position: 50% 42%; } }
+
+/* the way into the booth breathes: a slow red glow, a small sway, and a quick tape slip every few seconds */
+.osd nav a[href="/mosh/"] { display: inline-block; color: #ff6b7c; text-shadow: 0 0 6px rgba(255,74,95,0.75), 0 0 16px rgba(184,23,47,0.8); animation: mosh-glow 3.2s ease-in-out infinite, mosh-sway 6.4s ease-in-out infinite; }
+.osd nav a[href="/mosh/"]:hover { color: #fff; }
+.mosh-strip { animation: mosh-halo 3.2s ease-in-out infinite; }
+.mosh-strip::before { inset: -14px; animation: mosh-drift 13s ease-in-out infinite alternate; }
+@keyframes mosh-glow { 50% { color: #ffa3ad; text-shadow: 0 0 9px rgba(255,74,95,1), 0 0 26px rgba(214,28,56,1); } }
+@keyframes mosh-sway {
+  0%, 100% { transform: translate(0, 0); } 25% { transform: translate(0, -1.5px); } 50% { transform: translate(0, 0); } 75% { transform: translate(0, 1.5px); }
+  90% { transform: translate(0, 0) skewX(0); } 91.5% { transform: translate(-2px, 0) skewX(-9deg); } 93% { transform: translate(2px, 0) skewX(6deg); } 94.5% { transform: translate(0, 0) skewX(0); }
+}
+@keyframes mosh-halo { 0%, 100% { box-shadow: 0 0 18px -4px rgba(184,23,47,0.55); } 50% { box-shadow: 0 0 40px 0 rgba(214,28,56,0.8); border-color: #6e0d1c; } }
+@keyframes mosh-drift { from { transform: translate(-6px, 4px) scale(1.01); } to { transform: translate(6px, -6px) scale(1.05); } }
+@media (prefers-reduced-motion: reduce) { .osd nav a[href="/mosh/"], .mosh-strip, .mosh-strip::before { animation: none; } }
